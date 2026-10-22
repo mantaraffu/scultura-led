@@ -26,6 +26,10 @@ Fuori dalla prima versione: playlist di video/immagini (digital signage), carica
 | Computer | Mac mini (richiesto al FAT del 30/06/2026), uscita HDMI verso il VX400 |
 | Rete | Rete cablata o Wi-Fi del Comune/Accademia |
 
+**Geometria (render e tavole 2, 3, 5, 6, 7).** In pianta le 4 colonne formano una X, con i bracci sulle diagonali, unite al centro da un corpo organico con aperture. Ogni colonna LED è la faccia esterna in testa a un braccio: le 4 facce guardano in 4 direzioni a 90° l'una dall'altra, sono larghe 500 mm e distano circa 2 m l'una dall'altra lungo una circonferenza di circa 9 m. Da qualunque punto se ne vedono al massimo 2 (tra due bracci), oppure 1 di fronte (lungo una diagonale). Le staffe inclinano le facce con la cima più in fuori della base, quindi guardano leggermente verso il basso; l'inclinazione non cambia la mappatura dei pixel. Il pannello 500×500 è con ogni probabilità **in alto**, sotto il taglio obliquo della cima (tavole 6 e 7; la tavola 9 è uno schema).
+
+**Prova in laboratorio (foto di Artifact).** La catena sorgente esterna → HDMI → controller → 4 colonne è già funzionante e la mappatura NovaLCT esiste. In ambiente illuminato il nero dei pannelli spenti appare grigio-viola: le scene devono reggersi su forme chiare e sature su fondo nero, senza informazione affidata ai toni scuri.
+
 ## 3. Architettura
 
 ```
@@ -63,9 +67,11 @@ Unità e responsabilità:
 - Nel VX400 (NovaLCT, configurazione una tantum): porta Ethernet k ← regione della colonna k, scaling disattivato, rapporto 1:1 tra pixel e LED.
 - `layout.json` descrive la realtà fisica:
   - `columnOrder`: ordine delle colonne attorno alla scultura (es. orario da nord) → posizione nel canvas continuo;
-  - `smallPanel`: `"top"` | `"bottom"` (le tavole 6 e 9 di Artifact si contraddicono: da verificare in sito);
-  - `origin`: offset della regione nel frame HDMI (default 0,0).
-- Le scene disegnano su un **cilindro srotolato** 512×896 con la x che si avvolge (§6).
+  - `smallPanel`: `"top"` | `"bottom"`, default `"top"` (da confermare in sito con il pattern Grid);
+  - `origin`: offset della regione nel frame HDMI (default 0,0);
+  - `faceAngles`: angolo in gradi di ogni faccia attorno alla scultura, default `[45, 135, 225, 315]`;
+  - `panoramaWidth`: larghezza in px del mondo a 360° della modalità panorama, default 2304 (circa 18 larghezze di faccia: circonferenza ~9 m / 0,5 m).
+- Le scene disegnano in uno dei due spazi descritti al §6; il motore converte sempre il risultato nella striscia 512×896 che va sul frame HDMI.
 
 ## 5. Dati
 
@@ -98,6 +104,7 @@ Ogni scena è un modulo ES in `scenes/`:
 export default {
   name: "Respiro della città",
   author: "Nome Cognome",
+  space: "strip",                 // oppure "panorama"
   metrics: ["pm10", "noise"],
   params: { speed: { min: 0, max: 2, default: 1 } },
   setup(p, ctx) {},
@@ -105,15 +112,30 @@ export default {
 }
 ```
 
-- `p`: istanza p5 (modalità instance) già dimensionata 512×896; è consentita la modalità WEBGL.
-- `ctx.wrapX(x)`: x modulo 512. `ctx.wrap(fn)`: esegue `fn` tre volte con traslazione −512, 0, +512 così le forme che attraversano il bordo compaiono dall'altro lato.
-- `ctx.column(i)`: `{ x, y, w, h }` della colonna i (0–3) nel canvas logico.
+**Due spazi di disegno**, scelti dalla scena con `space`:
+
+| | `strip` (default) | `panorama` |
+|---|---|---|
+| Superficie di disegno | 512×896, le 4 facce affiancate | `panoramaWidth`×896 (default 2304×896), il giro completo attorno alla scultura |
+| Cosa si vede | Tutto il canvas: ogni pixel è un LED | Solo 4 finestre larghe 128 px, centrate in `faceAngles[i] / 360 · panoramaWidth` |
+| Avvolgimento in x | modulo 512 | modulo `panoramaWidth` |
+| Adatto a | Pattern astratti, colori, dati per colonna | Forme che "girano" attorno all'opera e ricompaiono sulla faccia successiva dopo il tempo giusto |
+
+Il motore ritaglia le 4 finestre del panorama e le copia nella striscia 512×896; per `strip` la copia è diretta.
+
+- `p`: istanza p5 (modalità instance) già dimensionata secondo lo spazio scelto; è consentita la modalità WEBGL.
+- `ctx.width`, `ctx.height`: dimensioni dello spazio.
+- `ctx.wrapX(x)`: x modulo `ctx.width`. `ctx.wrap(fn)`: esegue `fn` tre volte con traslazione −`ctx.width`, 0, +`ctx.width`, così le forme che attraversano il bordo compaiono dall'altro lato.
+- `ctx.column(i)`: `{ x, y, w, h, angle }` della faccia i (0–3) nello spazio scelto: in `strip` la sua colonna, in `panorama` la sua finestra.
 - `ctx.params`, `ctx.time` (secondi dall'avvio della scena), `ctx.brightness` (0–1, informativo).
 - `data.get(metric)`: `{ value, norm, unit, stale, history }` aggregato su tutti i sensori (media); `data.get(metric, sensor)` per un sensore preciso; `data.list()` elenca le grandezze disponibili.
 - Robustezza: `setup`/`draw` in try/catch; errore o fps < 30 per 10 s → scena successiva + log. Scena di riserva integrata (`renderer/fallback.js`) senza dipendenze dai dati.
 - Transizione: dissolvenza incrociata di 2 s tra due buffer offscreen.
 - Ricarica a caldo: un watcher sul server rileva file nuovi o modificati in `scenes/` e manda `reload` al renderer.
-- Pagina `/dev`: canvas ingrandito + anteprima schematica delle 4 colonne a croce, simulatore attivo, selettore scene e slider dei parametri. Gira su qualsiasi portatile.
+- Pagina `/dev`: gira su qualsiasi portatile, con simulatore attivo, selettore scene e slider dei parametri. Mostra:
+  - lo spazio di disegno ingrandito (in panorama con le 4 finestre evidenziate);
+  - un **modello 3D semplificato della scultura** (three.js: basamento Ø 3000 × 750 mm, 4 bracci a X con facce larghe 500 mm, alte 3500 mm e inclinate) con la striscia 512×896 applicata come texture sulle facce, da ruotare con il mouse, più viste rapide "tra due bracci" e "lungo una diagonale".
+- Linee guida per le scene (`docs/scene-guide.md`): fondo nero, forme chiare e sature, spessori minimi di 3–4 px; tenere conto che lo spettatore vede al massimo 2 facce adiacenti alla volta.
 
 ## 7. Pannello di controllo, orari e VX400
 
@@ -181,13 +203,13 @@ Escalation del watchdog:
 - **Finto VX400**: server TCP che risponde con gli ack del documento; serve ai test del driver e del watchdog e allo sviluppo senza hardware.
 - **Store**: normalizzazione, limiti, stale, storico.
 - **Scheduler**: fasce orarie, alba/tramonto, passaggio della mezzanotte.
-- **Motore**: `wrapX`, `column`, mappatura di `layout.json`, salto automatico di una scena che lancia eccezioni.
+- **Motore**: `wrapX`, `column` in entrambi gli spazi, ritaglio delle finestre del panorama, mappatura di `layout.json`, salto automatico di una scena che lancia eccezioni.
 - **Collaudo in sito** (`docs/collaudo.md`): ordine delle colonne, posizione del pannello piccolo, uniformità tra pannelli da 4000 e 3000 nit, blackout e riaccensione, riavvio a freddo togliendo l'alimentazione.
 
 ## 10. Stack e struttura
 
 - Node.js LTS, nessun framework pesante: `ws` per WebSocket, `better-sqlite3`, `suncalc` per alba/tramonto, server HTTP minimale.
-- Renderer e pannello: HTML + JS moderno senza build step; p5.js servito in locale (nessuna dipendenza da CDN in opera).
+- Renderer e pannello: HTML + JS moderno senza build step; p5.js (e three.js per l'anteprima `/dev`) serviti in locale, nessuna dipendenza da CDN in opera.
 - Test con `node:test`.
 
 ```
@@ -204,9 +226,9 @@ scultura-led/
 ## 11. Punti aperti
 
 1. Modello del controller: VX400 o VX400 Pro (cambia porta e forse protocollo).
-2. Posizione del pannello 500×500: in alto o in basso (tavole 6 e 9 discordanti).
-3. Ordine fisico delle colonne e orientamento rispetto alla piazza.
-4. Configurazione NovaLCT (file RCFG) da ottenere da Artifact.
+2. Conferma del pannello 500×500 in alto (foto con il pattern Grid del VX400).
+3. Ordine fisico delle colonne, `faceAngles` e orientamento rispetto alla piazza.
+4. Configurazione NovaLCT (file RCFG) e video di prova usati da Artifact in laboratorio, con la loro risoluzione.
 5. API dei sensori: protocollo, grandezze, frequenza.
 6. Rete: IP fisso o DHCP riservato per Mac mini e VX400; ok dell'IT per Tailscale.
 7. Copia ufficiale del protocollo NovaStar per il modello installato.
