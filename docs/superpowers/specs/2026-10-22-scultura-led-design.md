@@ -12,7 +12,7 @@ Un'app che gira 24/7 sul Mac mini nel rack della scultura LED (Progetto PNRR C.O
 4. si riprende da sola da crash, blocchi e mancanza di corrente;
 5. si controlla da un pannello web.
 
-Fuori dalla prima versione: playlist di video/immagini (digital signage), caricamento di scene dal pannello (le scene le carica l'amministratore copiando i file), notifiche email/Telegram, adattatori MQTT/REST reali (mancano ancora le specifiche dell'API dei sensori).
+Fuori dalla prima versione: playlist di video/immagini (digital signage), caricamento di scene dal pannello (le scene le carica l'amministratore copiando i file), notifiche email/Telegram, adattatore MQTT.
 
 ## 2. Hardware di riferimento
 
@@ -22,7 +22,7 @@ Fuori dalla prima versione: playlist di video/immagini (digital signage), carica
 | Pannelli per colonna | 3 × INFiLED 1000×500 (128×256 px) + 1 × 500×500 (128×128 px) |
 | Risoluzione per colonna | 128×896 px |
 | Totale | 512×896 px = 458.752 px |
-| Controller | NovaStar VX400 (o VX400 Pro: da verificare), ingresso HDMI, 4 uscite Ethernet (1 per colonna) |
+| Controller | NovaStar VX400 (confermato, non Pro), ingresso HDMI, 4 uscite Ethernet (1 per colonna) |
 | Computer | Mac mini (richiesto al FAT del 30/06/2026), uscita HDMI verso il VX400 |
 | Rete | Rete cablata o Wi-Fi del Comune/Accademia |
 
@@ -78,14 +78,24 @@ Unità e responsabilità:
 Formato unico di una lettura:
 
 ```json
-{ "sensor": "piazza-italia-01", "metric": "pm10", "value": 23.4,
-  "unit": "µg/m³", "ts": "2026-10-22T18:00:00Z", "zone": "centro" }
+{ "sensor": "P04", "metric": "pm10", "value": 23.4, "unit": "µg/m³",
+  "ts": "2026-10-23T08:49:28Z", "trend": "stable", "source": "widata" }
 ```
 
-- **Adattatori v1**: `simulator` (valori plausibili con ciclo giorno/notte e rumore, grandezze definite in `metrics.json`) e `replay` (rilegge un CSV). MQTT e REST si aggiungono come nuovi file in `server/sources/` senza toccare il resto.
+- **Adattatori v1**: `widata` (sensori reali, vedi sotto), `simulator` (valori plausibili con ciclo giorno/notte e rumore, grandezze definite in `metrics.json`; serve allo sviluppo e come ripiego) e `replay` (rilegge un CSV). MQTT si aggiunge come nuovo file in `server/sources/` senza toccare il resto.
 - **`metrics.json`**: per ogni grandezza unità, `min`, `max`, soglie. Il server calcola `norm` in 0..1 (valori fuori scala vengono limitati).
 - **Archivio**: ultimo valore per sensore×grandezza + storico 24 h in SQLite, ricaricato all'avvio.
-- **Stale**: una fonte senza dati da più di `staleAfterMinutes` (configurabile per fonte) marca le sue letture `stale: true`; avviso nel pannello.
+- **Stale**: una fonte senza dati da più di `staleAfterMinutes` (configurabile per fonte, 30 per `widata`) marca le sue letture `stale: true`; avviso nel pannello.
+
+**Fonte WiData** (verificata il 2026-10-23 sul portale Smart City Xplore, gruppo `accademia_arte_ss`; criticità nel report "Sensori WiData: criticità per la scultura LED").
+
+- Rete: 4 punti nel centro di Sassari, sensori Seeed SenseCAP LoRaWAN. P04 Piazza d'Italia (sensore avanzato: temperatura, umidità, CO2, PM10, PM2.5, rumore, pressione, vento); P05 Piazza Castello, P06 Piazza Tola, P07 Piazza Fiume (temperatura, umidità, CO2). Il portale fornisce anche AQI e conteggio persone (`pcount`), di origine da chiarire.
+- API REST non documentata (ricostruita dal traffico del portale), base `https://ol4tb4lcrd.execute-api.eu-west-1.amazonaws.com/production`, JSON, orari UTC. Login `POST /oauth/login` → token Bearer di 1 h + refresh token di 30 giorni; l'adattatore rinnova il token da solo e rifà il login quando il refresh scade.
+- Endpoint usati: `/stations/env` (punti, coordinate, grandezze), `/stations/env/v2/data/current` (media per grandezza + `trend`), `/sensors/group/accademia_arte_ss` (ultimo contatto, segnale), `/sensors/<id>/data/raw/metric/<m>?datetime_start&datetime_end` (letture grezze, `{time[], data[]}`).
+- Ritmo reale: un invio ogni 10 min per sensore, con circa 1/3 di letture perse (buchi fino a 40 min). Il valore "attuale" a volte è nullo anche se esiste una lettura grezza recente.
+- Quindi l'adattatore interroga ogni 2 min le letture grezze dell'ultima ora per sensore×grandezza, scarta i duplicati per timestamp e passa allo store solo le nuove; `data/current` serve solo per `trend` e `pcount`. All'avvio riempie lo storico delle ultime 24 h.
+- Credenziali in `config/widata.json`, escluso da git; da sostituire con un account tecnico o una chiave dedicata appena WiData li fornisce.
+- Se l'API non risponde: attesa crescente tra i tentativi, letture marcate stale, avviso nel pannello; le scene continuano sullo storico.
 
 Messaggi WebSocket:
 
@@ -128,7 +138,7 @@ Il motore ritaglia le 4 finestre del panorama e le copia nella striscia 512×896
 - `ctx.wrapX(x)`: x modulo `ctx.width`. `ctx.wrap(fn)`: esegue `fn` tre volte con traslazione −`ctx.width`, 0, +`ctx.width`, così le forme che attraversano il bordo compaiono dall'altro lato.
 - `ctx.column(i)`: `{ x, y, w, h, angle }` della faccia i (0–3) nello spazio scelto: in `strip` la sua colonna, in `panorama` la sua finestra.
 - `ctx.params`, `ctx.time` (secondi dall'avvio della scena), `ctx.brightness` (0–1, informativo).
-- `data.get(metric)`: `{ value, norm, unit, stale, history }` aggregato su tutti i sensori (media); `data.get(metric, sensor)` per un sensore preciso; `data.list()` elenca le grandezze disponibili.
+- `data.get(metric)`: `{ value, norm, unit, stale, ageMinutes, trend, history }` aggregato su tutti i sensori (media); `data.get(metric, sensor)` per un sensore preciso; `data.list()` elenca le grandezze disponibili.
 - Robustezza: `setup`/`draw` in try/catch; errore o fps < 30 per 10 s → scena successiva + log. Scena di riserva integrata (`renderer/fallback.js`) senza dipendenze dai dati.
 - Transizione: dissolvenza incrociata di 2 s tra due buffer offscreen.
 - Ricarica a caldo: un watcher sul server rileva file nuovi o modificati in `scenes/` e manda `reload` al renderer.
@@ -152,7 +162,7 @@ Il motore ritaglia le 4 finestre del panorama e le copia nella striscia 512×896
 
 **Driver VX400** — fonte: NovaStar "VX400 V1.0 Control Protocol" del 22/12/2022.
 
-- TCP porta 5200 (configurabile: il VX400 Pro potrebbe usare la 15200 con un protocollo diverso; da verificare il modello installato). Scoperta facoltativa via UDP 3800 (`rqProMI:`).
+- TCP porta 5200 (configurabile). Scoperta facoltativa via UDP 3800 (`rqProMI:`).
 - Frame: richieste `55 aa …`, risposte `aa 55 …`. Checksum = somma dei byte dopo l'intestazione + 0x5555, accodata come `SUM_L SUM_H`.
 - Una richiesta alla volta: si invia, si attende l'ack (timeout 2 s), poi la richiesta successiva.
 
@@ -193,6 +203,7 @@ Escalation del watchdog:
 | 3 riavvii di Chrome in 10 min | Riavvio del Mac (massimo 1 all'ora) |
 | VX400 non risponde | Riconnessione con attesa crescente + ripiego software |
 | Ingresso HDMI del VX400 senza segnale | Avviso nel pannello |
+| API WiData non risponde o login rifiutato | Nuovi tentativi con attesa crescente, letture stale, avviso nel pannello |
 
 - Riavvio preventivo di Chrome ogni notte durante il blackout (04:00).
 - Log su file a rotazione (30 giorni) in `logs/`; ultimi 100 eventi visibili nel pannello.
@@ -202,6 +213,7 @@ Escalation del watchdog:
 - **Protocollo VX400**: test unitari che confrontano i frame generati con quelli del documento NovaStar (luminosità 0–100% a passi del 10%, normal/freeze/blackout, preset 1–10, ping).
 - **Finto VX400**: server TCP che risponde con gli ack del documento; serve ai test del driver e del watchdog e allo sviluppo senza hardware.
 - **Store**: normalizzazione, limiti, stale, storico.
+- **Adattatore WiData**: su risposte reali salvate come fixture (2026-10-23): parsing, duplicati, buchi nelle letture, valore attuale nullo, token scaduto, API giù.
 - **Scheduler**: fasce orarie, alba/tramonto, passaggio della mezzanotte.
 - **Motore**: `wrapX`, `column` in entrambi gli spazi, ritaglio delle finestre del panorama, mappatura di `layout.json`, salto automatico di una scena che lancia eccezioni.
 - **Collaudo in sito** (`docs/collaudo.md`): ordine delle colonne, posizione del pannello piccolo, uniformità tra pannelli da 4000 e 3000 nit, blackout e riaccensione, riavvio a freddo togliendo l'alimentazione.
@@ -217,7 +229,7 @@ scultura-led/
   server/        sources/ store/ scheduler/ vx400/ supervisor/ panel/
   renderer/      engine, layout, testpatterns, fallback
   scenes/        una scena per file
-  config/        layout.json sources.json metrics.json playlist.json schedule.json
+  config/        layout.json sources.json metrics.json playlist.json schedule.json widata.json (fuori da git)
   ops/           launchd plist, setup-macos.sh
   docs/          spec, collaudo
   test/
@@ -225,10 +237,9 @@ scultura-led/
 
 ## 11. Punti aperti
 
-1. Modello del controller: VX400 o VX400 Pro (cambia porta e forse protocollo).
-2. Conferma del pannello 500×500 in alto (foto con il pattern Grid del VX400).
-3. Ordine fisico delle colonne, `faceAngles` e orientamento rispetto alla piazza.
-4. Configurazione NovaLCT (file RCFG) e video di prova usati da Artifact in laboratorio, con la loro risoluzione.
-5. API dei sensori: protocollo, grandezze, frequenza.
-6. Rete: IP fisso o DHCP riservato per Mac mini e VX400; ok dell'IT per Tailscale.
-7. Copia ufficiale del protocollo NovaStar per il modello installato.
+1. Conferma del pannello 500×500 in alto (foto con il pattern Grid del VX400).
+2. Ordine fisico delle colonne, `faceAngles` e orientamento rispetto alla piazza.
+3. Configurazione NovaLCT (file RCFG) e video di prova usati da Artifact in laboratorio, con la loro risoluzione.
+4. Sensori WiData: permesso di usare l'API, account tecnico o chiave dedicata, limiti di frequenza, origine del conteggio persone, ricezione debole di P07 e del sensore avanzato di P04 (domande nel report).
+5. Rete: IP fisso o DHCP riservato per Mac mini e VX400; ok dell'IT per Tailscale.
+6. Copia ufficiale del protocollo NovaStar per il modello installato.
