@@ -79,10 +79,11 @@ Unità e responsabilità:
 Formato unico di una lettura:
 
 ```json
-{ "sensor": "P04", "metric": "pm10", "value": 23.4, "unit": "µg/m³",
-  "ts": "2026-10-23T08:49:28Z", "trend": "stable", "source": "widata" }
+{ "source": "widata", "sensor": "P04-advanced_s800", "metric": "pm10", "value": 23.4,
+  "ts": "2026-10-23T08:49:28.000Z", "trend": "stable" }
 ```
 
+- `sensor` è il nome del punto (`P05`); se un punto ha più dispositivi diventa `<punto>-<modello>` (P04: `P04-advanced_s800`, `P04-base_s2103`). Le grandezze medie della città (`people`, `aqi`) hanno `sensor: "città"`. L'unità non viaggia con la lettura: sta in `metrics.json`, inviato nello `snapshot`.
 - **Adattatori v1**: `widata` (sensori reali, vedi sotto), `simulator` (valori plausibili con ciclo giorno/notte e rumore, grandezze definite in `metrics.json`; serve allo sviluppo e come ripiego) e `replay` (rilegge un CSV). MQTT si aggiunge come nuovo file in `server/sources/` senza toccare il resto.
 - **`metrics.json`**: per ogni grandezza unità, `min`, `max`, soglie. Il server calcola `norm` in 0..1 (valori fuori scala vengono limitati).
 - **Archivio**: ultimo valore per sensore×grandezza + storico 24 h in SQLite, ricaricato all'avvio.
@@ -94,7 +95,7 @@ Formato unico di una lettura:
 - API REST non documentata (ricostruita dal traffico del portale), base `https://ol4tb4lcrd.execute-api.eu-west-1.amazonaws.com/production`, JSON, orari UTC. Login `POST /oauth/login` → token Bearer di 1 h + refresh token di 30 giorni; l'adattatore rinnova il token con `POST /oauth/token/refresh` (endpoint letto nel codice del portale, da verificare) e rifà il login se il rinnovo fallisce.
 - Endpoint usati: `/stations/env` (punti, coordinate, grandezze), `/stations/env/v2/data/current` (media per grandezza + `trend`), `/sensors/group/accademia_arte_ss` (ultimo contatto, segnale), `/sensors/<id>/data/raw/metric/<m>?datetime_start&datetime_end` (letture grezze, `{time[], data[]}`).
 - Ritmo reale: un invio ogni 10 min per sensore, con circa 1/3 di letture perse (buchi fino a 40 min). Il valore "attuale" a volte è nullo anche se esiste una lettura grezza recente.
-- Quindi l'adattatore interroga ogni 2 min le letture grezze dell'ultima ora per sensore×grandezza, scarta i duplicati per timestamp e passa allo store solo le nuove; `data/current` serve solo per `trend` e `pcount`. All'avvio riempie lo storico delle ultime 24 h.
+- Quindi l'adattatore interroga ogni 2 min le letture grezze dell'ultima ora per sensore×grandezza (dopo un'interruzione, dall'ultimo giro riuscito meno 10 min, al massimo 24 h), scarta i duplicati per timestamp e passa allo store solo le nuove; `data/current` serve solo per `trend` e `pcount`. All'avvio riempie lo storico delle ultime 24 h.
 - Credenziali in `config/widata.json`, escluso da git; da sostituire con un account tecnico o una chiave dedicata appena WiData li fornisce.
 - Se l'API non risponde: attesa crescente tra i tentativi, letture marcate stale, avviso nel pannello; le scene continuano sullo storico.
 
