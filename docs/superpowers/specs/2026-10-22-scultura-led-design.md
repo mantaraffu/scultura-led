@@ -50,7 +50,8 @@ Unità e responsabilità:
 | Modulo | Fa | Dipende da |
 |---|---|---|
 | `server/sources/*` | Un adattatore per fonte; produce letture nel formato unico | `sources.json` |
-| `server/store` | Ultimo valore + storico 24 h, normalizzazione, flag stale; persistenza SQLite | `metrics.json` |
+| `server/store` | Ultimo valore + storico 24 h, normalizzazione, flag stale; persistenza SQLite | `metrics.json`, `shared/aggregate.js` |
+| `shared/aggregate.js` | Media, normalizzazione, stale e trend: funzioni pure usate da server e renderer | — |
 | `server/scheduler` | Playlist, fasce orarie, alba/tramonto per Sassari | `playlist.json`, `schedule.json` |
 | `server/vx400` | Costruzione frame, checksum, invio/ack, ping, riconnessione | TCP |
 | `server/supervisor` | Avvio Chrome, controllo heartbeat, escalation | — |
@@ -90,7 +91,7 @@ Formato unico di una lettura:
 **Fonte WiData** (verificata il 2026-10-23 sul portale Smart City Xplore, gruppo `accademia_arte_ss`; criticità nel report "Sensori WiData: criticità per la scultura LED").
 
 - Rete: 4 punti nel centro di Sassari, sensori Seeed SenseCAP LoRaWAN. P04 Piazza d'Italia (sensore avanzato: temperatura, umidità, CO2, PM10, PM2.5, rumore, pressione, vento); P05 Piazza Castello, P06 Piazza Tola, P07 Piazza Fiume (temperatura, umidità, CO2). Il portale fornisce anche AQI e conteggio persone (`pcount`), di origine da chiarire.
-- API REST non documentata (ricostruita dal traffico del portale), base `https://ol4tb4lcrd.execute-api.eu-west-1.amazonaws.com/production`, JSON, orari UTC. Login `POST /oauth/login` → token Bearer di 1 h + refresh token di 30 giorni; l'adattatore rinnova il token da solo e rifà il login quando il refresh scade.
+- API REST non documentata (ricostruita dal traffico del portale), base `https://ol4tb4lcrd.execute-api.eu-west-1.amazonaws.com/production`, JSON, orari UTC. Login `POST /oauth/login` → token Bearer di 1 h + refresh token di 30 giorni; l'adattatore rinnova il token con `POST /oauth/token/refresh` (endpoint letto nel codice del portale, da verificare) e rifà il login se il rinnovo fallisce.
 - Endpoint usati: `/stations/env` (punti, coordinate, grandezze), `/stations/env/v2/data/current` (media per grandezza + `trend`), `/sensors/group/accademia_arte_ss` (ultimo contatto, segnale), `/sensors/<id>/data/raw/metric/<m>?datetime_start&datetime_end` (letture grezze, `{time[], data[]}`).
 - Ritmo reale: un invio ogni 10 min per sensore, con circa 1/3 di letture perse (buchi fino a 40 min). Il valore "attuale" a volte è nullo anche se esiste una lettura grezza recente.
 - Quindi l'adattatore interroga ogni 2 min le letture grezze dell'ultima ora per sensore×grandezza, scarta i duplicati per timestamp e passa allo store solo le nuove; `data/current` serve solo per `trend` e `pcount`. All'avvio riempie lo storico delle ultime 24 h.
@@ -229,6 +230,7 @@ scultura-led/
   server/        sources/ store/ scheduler/ vx400/ supervisor/ panel/
   renderer/      engine, layout, testpatterns, fallback
   scenes/        una scena per file
+  shared/        codice comune a server e renderer (aggregate.js)
   config/        layout.json sources.json metrics.json playlist.json schedule.json widata.json (fuori da git)
   ops/           launchd plist, setup-macos.sh
   docs/          spec, collaudo
