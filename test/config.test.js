@@ -1,0 +1,18 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (f) => JSON.parse(readFileSync(new URL(`../config/${f}`, import.meta.url), 'utf8'));
+
+test('ogni grandezza ha unità e min < max', () => {
+  for (const [name, def] of Object.entries(read('metrics.json'))) {
+    assert.equal(typeof def.unit, 'string', name);
+    assert.ok(def.min < def.max, name);
+  }
+});
+
+test('la metricMap di widata punta solo a grandezze definite', () => {
+  const metrics = read('metrics.json');
+  const widata = read('sources.json').sources.find((s) => s.type === 'widata');
+  for (const target of Object.values(widata.metricMap)) assert.ok(metrics[target], target);
+});

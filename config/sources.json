@@ -1,0 +1,41 @@
+{
+  "sources": [
+    {
+      "type": "widata",
+      "enabled": true,
+      "intervalSeconds": 120,
+      "staleAfterMinutes": 30,
+      "baseUrl": "https://ol4tb4lcrd.execute-api.eu-west-1.amazonaws.com/production",
+      "group": "accademia_arte_ss",
+      "credentials": "widata.json",
+      "metricMap": {
+        "air_temp": "temperature",
+        "air_hum": "humidity",
+        "CO2": "co2",
+        "pm10": "pm10",
+        "pm2_5": "pm2_5",
+        "noise_intensity": "noise",
+        "bar_press": "pressure",
+        "wind_speed": "wind_speed",
+        "wind_dir": "wind_dir",
+        "air_quality_derived": "aqi",
+        "pcount": "people"
+      }
+    },
+    {
+      "type": "simulator",
+      "enabled": false,
+      "intervalSeconds": 5,
+      "staleAfterMinutes": 5,
+      "sensors": ["SIM1", "SIM2"]
+    },
+    {
+      "type": "replay",
+      "enabled": false,
+      "intervalSeconds": 1,
+      "staleAfterMinutes": 30,
+      "file": "data/replay.csv",
+      "speed": 60
+    }
+  ]
+}

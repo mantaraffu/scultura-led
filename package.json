@@ -1,0 +1,15 @@
+{
+  "name": "scultura-led",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server/main.js",
+    "test": "node --test",
+    "widata:check": "node server/tools/widata-check.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "ws": "^8.22.0"
+  }
+}
