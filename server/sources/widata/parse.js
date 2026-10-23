@@ -32,12 +32,15 @@ export function parseRaw(json, { sensor, metric }) {
   return out;
 }
 
+// Tollerante: data/current è un di più, una forma inattesa non deve far fallire il poll.
 export function parseCurrent(json) {
   const trends = {};
   const values = {};
-  for (const [m, v] of Object.entries(json.metrics)) {
-    trends[m] = v.trend ?? null;
-    values[m] = Number.isFinite(v.data) ? v.data : null;
+  const metrics = json?.metrics;
+  for (const [m, v] of Object.entries(metrics && typeof metrics === 'object' ? metrics : {})) {
+    trends[m] = v?.trend ?? null;
+    values[m] = Number.isFinite(v?.data) ? v.data : null;
   }
-  return { ts: iso(json.time), trends, values };
+  const t = json?.time === undefined || json?.time === null ? NaN : Date.parse(json.time);
+  return { ts: Number.isFinite(t) ? new Date(t).toISOString() : null, trends, values };
 }

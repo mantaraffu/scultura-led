@@ -57,3 +57,10 @@ test('parseCurrent: trend e valori, anche nulli', () => {
   assert.equal(c.values.pm10, null);
   assert.equal(c.trends.CO2, 'dec_low');
 });
+
+test('parseCurrent tollera forme inattese', () => {
+  assert.deepEqual(parseCurrent({}), { ts: null, trends: {}, values: {} });
+  assert.deepEqual(parseCurrent({ time: 'boh', metrics: { pm10: { data: 3 } } }),
+    { ts: null, trends: { pm10: null }, values: { pm10: 3 } });
+  assert.deepEqual(parseCurrent(null), { ts: null, trends: {}, values: {} });
+});
