@@ -24,8 +24,17 @@ test('parsePairs: 20 coppie sensore×grandezza sui punti assegnati', () => {
   const pairs = parsePairs(fx('sensors_group'), parseStations(fx('stations_env')), metricMap);
   assert.equal(pairs.length, 20); // P04: 8 + 3, P05/P06/P07: 3 ciascuno
   assert.ok(pairs.some((p) => p.sensorId === '2cf7f1c07170017c_1' && p.widataMetric === 'pm10'
-    && p.metric === 'pm10' && p.station === 'P04'));
+    && p.metric === 'pm10' && p.station === 'P04-advanced_s800'));
   assert.ok(pairs.every((p) => p.station !== null));
+});
+
+test('parsePairs: punto con due dispositivi attivi → nome<punto>-<modello>, altrimenti il solo punto', () => {
+  const pairs = parsePairs(fx('sensors_group'), parseStations(fx('stations_env')), metricMap);
+  const count = (st) => pairs.filter((p) => p.station === st).length;
+  assert.equal(count('P04-advanced_s800'), 8);
+  assert.equal(count('P04-base_s2103'), 3);
+  assert.equal(count('P04'), 0);
+  for (const st of ['P05', 'P06', 'P07']) assert.equal(count(st), 3);
 });
 
 test('parseRaw: 97 letture con ts ISO', () => {

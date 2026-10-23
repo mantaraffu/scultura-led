@@ -48,3 +48,22 @@ test('trend: l\'ultimo disponibile', () => {
   const rows = [row('P04', 20, 1, { trend: 'inc_high' }), row('P04', 10, 2), row('P05', 5, 3)];
   assert.equal(aggregate(rows, def, { now: T }).trend, 'inc_high');
 });
+
+test('ts ISO come negli snapshot: stesso risultato, history in ms', () => {
+  const iso = (ago) => new Date(T - ago * min).toISOString();
+  const rows = [row('P04', 20, 99, { ts: iso(20) }), row('P05', 15, 30, { ts: iso(15) }), row('P04', 5, 10, { ts: iso(5), trend: 'dec_low' })];
+  const r = aggregate(rows, def, { now: T });
+  assert.equal(r.value, 20);
+  assert.equal(r.ageMinutes, 5);
+  assert.equal(r.trend, 'dec_low');
+  assert.equal(r.stale, false);
+  assert.deepEqual(r.history.map((h) => h.ts), [T - 20 * min, T - 15 * min, T - 5 * min]);
+});
+
+test('righe non ordinate: conta il ts massimo, non la posizione', () => {
+  const rows = [row('P04', 5, 10, { trend: 'inc_high' }), row('P05', 15, 30), row('P04', 20, 99, { trend: 'dec_low' })];
+  const r = aggregate(rows, def, { now: T });
+  assert.equal(r.value, 20);
+  assert.equal(r.trend, 'inc_high');
+  assert.equal(r.ageMinutes, 5);
+});

@@ -8,12 +8,18 @@ export function normalize(value, { min, max }) {
   return Math.min(1, Math.max(0, (value - min) / (max - min)));
 }
 
+// ts può essere in ms o una stringa ISO (gli snapshot e i messaggi `reading` portano ISO).
+const toMs = (ts) => (typeof ts === 'number' ? ts : Date.parse(ts));
+
 export function aggregate(rows, def, { now, staleAfterMinutes = {} }) {
   if (rows.length === 0) return null;
 
-  // Ultima lettura per fonte×sensore (rows è ordinato per ts crescente).
+  // Righe con ts in ms, ordinate per ts crescente: l'ordine di ingresso non conta.
+  const sorted = rows.map((r) => ({ ...r, ts: toMs(r.ts) })).sort((a, b) => a.ts - b.ts);
+
+  // Ultima lettura per fonte×sensore = quella con ts massimo.
   const latest = new Map();
-  for (const r of rows) latest.set(`${r.source}|${r.sensor}`, r);
+  for (const r of sorted) latest.set(`${r.source}|${r.sensor}`, r);
 
   const isStale = (r) => now - r.ts > (staleAfterMinutes[r.source] ?? 30) * MIN_MS;
   const all = [...latest.values()];
@@ -22,7 +28,7 @@ export function aggregate(rows, def, { now, staleAfterMinutes = {} }) {
 
   const value = used.reduce((sum, r) => sum + r.value, 0) / used.length;
   const newest = Math.max(...used.map((r) => r.ts));
-  const lastWithTrend = rows.findLast((r) => r.trend);
+  const lastWithTrend = sorted.findLast((r) => r.trend);
 
   return {
     value,
@@ -31,6 +37,6 @@ export function aggregate(rows, def, { now, staleAfterMinutes = {} }) {
     stale: fresh.length === 0,
     ageMinutes: Math.round((now - newest) / MIN_MS),
     trend: lastWithTrend ? lastWithTrend.trend : null,
-    history: rows.map((r) => ({ ts: r.ts, value: r.value, sensor: r.sensor })),
+    history: sorted.map((r) => ({ ts: r.ts, value: r.value, sensor: r.sensor })),
   };
 }

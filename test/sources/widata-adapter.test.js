@@ -34,7 +34,7 @@ test('primo poll: 24 h di letture grezze più affollamento e AQI', async () => {
 
   const pm10 = out.filter((r) => r.metric === 'pm10');
   assert.equal(pm10.length, 97);
-  assert.deepEqual(pm10[0], { source: 'widata', sensor: 'P04', metric: 'pm10', value: 4, ts: '2026-10-22T09:19:23.000Z', trend: null });
+  assert.deepEqual(pm10[0], { source: 'widata', sensor: 'P04-advanced_s800', metric: 'pm10', value: 4, ts: '2026-10-22T09:19:23.000Z', trend: null });
 
   const people = out.find((r) => r.metric === 'people');
   assert.deepEqual(people, { source: 'widata', sensor: 'città', metric: 'people', value: 121, ts: '2026-10-23T09:10:00.000Z', trend: 'inc_high' });

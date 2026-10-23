@@ -10,11 +10,17 @@ export function parseStations(json) {
 }
 
 export function parsePairs(sensorsJson, stations, metricMap) {
-  return sensorsJson.sensors
-    .filter((s) => s.isActive && s.stationId && stations.has(s.stationId))
-    .flatMap((s) => s.metrics
+  const active = sensorsJson.sensors.filter((s) => s.isActive && s.stationId && stations.has(s.stationId));
+  // Quanti dispositivi attivi ha ogni punto: se più di uno, il nome del sensore include il modello.
+  const devices = new Map();
+  for (const s of active) devices.set(s.stationId, (devices.get(s.stationId) ?? 0) + 1);
+  return active.flatMap((s) => {
+    const point = stations.get(s.stationId).name;
+    const station = devices.get(s.stationId) > 1 ? `${point}-${s.model}` : point;
+    return s.metrics
       .filter((m) => metricMap[m])
-      .map((m) => ({ sensorId: s.sensorId, station: stations.get(s.stationId).name, widataMetric: m, metric: metricMap[m] })));
+      .map((m) => ({ sensorId: s.sensorId, station, widataMetric: m, metric: metricMap[m] }));
+  });
 }
 
 export function parseRaw(json, { sensor, metric }) {
