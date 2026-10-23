@@ -68,3 +68,30 @@ test('le nuove letture arrivano come messaggio reading', async () => {
     rmSync(dirs.root, { recursive: true, force: true });
   }
 });
+
+test('un frame non valido di un client non abbatte il server', async () => {
+  const dirs = setup([{ type: 'simulator', enabled: true, intervalSeconds: 60, staleAfterMinutes: 5, sensors: ['A'] }]);
+  const app = createApp({ ...dirs, port: 0, log: quiet });
+  try {
+    const { port } = await app.start();
+    const bad = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await nextMessage(bad); // snapshot
+    const good = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await nextMessage(good);
+
+    // Frame di testo mascherato con payload UTF-8 non valido (0xff).
+    const mask = Buffer.from([1, 2, 3, 4]);
+    const frame = Buffer.concat([Buffer.from([0x81, 0x81]), mask, Buffer.from([0xff ^ mask[0]])]);
+    const closed = new Promise((resolve) => bad.once('close', resolve));
+    bad._socket.write(frame);
+    await closed;
+
+    app.ingest([{ source: 'simulator', sensor: 'A', metric: 'pm10', value: 9, ts: new Date().toISOString(), trend: null }]);
+    const msg = await nextMessage(good);
+    assert.equal(msg.readings[0].value, 9);
+    good.close();
+  } finally {
+    await app.stop();
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});

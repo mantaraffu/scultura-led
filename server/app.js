@@ -28,6 +28,7 @@ export function createApp({ configDir, dataDir, port = 8080, now = () => Date.no
 
   const hub = createHub({
     server,
+    log,
     getSnapshot: () => ({ metrics, staleAfterMinutes, readings: store.rows() }),
   });
 

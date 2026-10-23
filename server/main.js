@@ -10,9 +10,19 @@ const app = createApp({
 
 await app.start();
 
+let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
-    await app.stop();
-    process.exit(0);
+    if (stopping) return;
+    stopping = true;
+    let code = 0;
+    try {
+      await app.stop();
+    } catch (err) {
+      console.error(`Errore durante lo spegnimento: ${err.message}`);
+      code = 1;
+    } finally {
+      process.exit(code);
+    }
   });
 }
