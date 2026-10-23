@@ -1,16 +1,23 @@
 import { WebSocketServer } from 'ws';
 
 export function createHub({ server, path = '/ws', getSnapshot, onHeartbeat = () => {}, log = { warn() {} } }) {
-  const wss = new WebSocketServer({ server, path });
+  const wss = new WebSocketServer({ server, path, maxPayload: 2 * 1024 * 1024 });
 
   wss.on('connection', (ws) => {
     // Senza listener un frame malformato farebbe cadere il processo.
     ws.on('error', (err) => log.warn(`Client WebSocket: ${err.message}`));
-    ws.send(JSON.stringify({ type: 'snapshot', ...getSnapshot() }));
+    try {
+      ws.send(JSON.stringify({ type: 'snapshot', ...getSnapshot() }));
+    } catch (err) {
+      log.warn(`Snapshot non inviato: ${err.message}`);
+      ws.close(1011, 'errore interno');
+      return;
+    }
     ws.on('message', (buf) => {
       let msg;
       try { msg = JSON.parse(buf); } catch { return; }
-      if (msg.type === 'heartbeat') onHeartbeat(msg);
+      if (msg?.type !== 'heartbeat') return;
+      try { onHeartbeat(msg); } catch (err) { log.warn(`Heartbeat non gestito: ${err.message}`); }
     });
   });
 
