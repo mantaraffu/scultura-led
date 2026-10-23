@@ -44,7 +44,7 @@ export function createApp({ configDir, dataDir, port = 8080, now = () => Date.no
   for (const entry of entries) {
     try {
       const source = createSource(entry, { metrics, configDir, now });
-      runners.push(createRunner({ source, intervalMs: entry.intervalSeconds * 1000, onReadings: ingest, now }));
+      runners.push(createRunner({ source, intervalMs: entry.intervalSeconds * 1000, onReadings: ingest, log, now }));
     } catch (err) {
       log.warn(`Fonte ${entry.type} non avviata: ${err.message}`);
       broken.push({ name: entry.type, ok: false, failures: 0, lastSuccess: null, lastError: err.message });
