@@ -82,3 +82,59 @@ test('login rifiutato o errore del server: eccezione con lo status', async () =>
   const c2 = createWidataClient({ baseUrl: BASE, email: 'e', password: 'p', fetch: down.fn });
   await assert.rejects(c2.get('/stations/env'), /500.*\/stations\/env/);
 });
+
+test('risposta di login senza expires_in: durata di default 3600 s, refresh token conservato al rinnovo', async () => {
+  let t = 0;
+  const f = fakeFetch((path) => {
+    if (path === '/oauth/login') return json(200, { access_token: 'A1', refresh_token: 'R1' });
+    if (path === '/oauth/token/refresh') return json(200, { access_token: 'A2', expires_in: 'boh' });
+    return json(200, {});
+  });
+  const client = createWidataClient({ baseUrl: BASE, email: 'e', password: 'p', fetch: f.fn, now: () => t });
+  await client.get('/x');
+  t = 3599 * 1000;
+  await client.get('/x'); // 3600 - 60 s di margine: già scaduto
+  t = 3600 * 1000;
+  await client.get('/x');
+  const refresh = f.calls.filter((c) => c.path === '/oauth/token/refresh');
+  assert.equal(refresh.length, 1);
+  t = 2 * 3600 * 1000 + 1;
+  await client.get('/x'); // la risposta del rinnovo non portava refresh_token: si riusa R1
+  const second = f.calls.filter((c) => c.path === '/oauth/token/refresh').at(-1);
+  assert.deepEqual(JSON.parse(second.body), { refresh_token: 'R1' });
+});
+
+test('risposta di login senza access_token o non JSON: errore prefissato', async () => {
+  const noToken = fakeFetch(() => json(200, { expires_in: 3600 }));
+  const c1 = createWidataClient({ baseUrl: BASE, email: 'e', password: 'p', fetch: noToken.fn });
+  await assert.rejects(c1.get('/x'), /WiData: risposta di login non valida/);
+
+  const html = fakeFetch(() => new Response('<html>', { status: 200 }));
+  const c2 = createWidataClient({ baseUrl: BASE, email: 'e', password: 'p', fetch: html.fn });
+  await assert.rejects(c2.get('/x'), /WiData: risposta di login non valida/);
+});
+
+test('3 get concorrenti con token scaduto: un solo rinnovo', async () => {
+  let t = 0;
+  const f = fakeFetch(async (path) => {
+    if (path === '/oauth/login') return json(200, tokens(1));
+    if (path === '/oauth/token/refresh') { await new Promise((r) => setTimeout(r, 10)); return json(200, tokens(2)); }
+    return json(200, {});
+  });
+  const client = createWidataClient({ baseUrl: BASE, email: 'e', password: 'p', fetch: f.fn, now: () => t });
+  await client.get('/x');
+  t = 3600 * 1000;
+  await Promise.all([client.get('/a'), client.get('/b'), client.get('/c')]);
+  assert.equal(f.calls.filter((c) => c.path === '/oauth/token/refresh').length, 1);
+  assert.equal(f.calls.filter((c) => c.path === '/oauth/login').length, 1);
+});
+
+test('3 get concorrenti al primo accesso: un solo login', async () => {
+  const f = fakeFetch(async (path) => {
+    if (path === '/oauth/login') { await new Promise((r) => setTimeout(r, 10)); return json(200, tokens(1)); }
+    return json(200, {});
+  });
+  const client = createWidataClient({ baseUrl: BASE, email: 'e', password: 'p', fetch: f.fn });
+  await Promise.all([client.get('/a'), client.get('/b'), client.get('/c')]);
+  assert.equal(f.calls.filter((c) => c.path === '/oauth/login').length, 1);
+});

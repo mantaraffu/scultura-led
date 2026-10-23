@@ -15,24 +15,39 @@ export function createWidataClient({
     });
   }
 
-  function keep(data) {
+  const invalid = () => new Error('WiData: risposta di login non valida');
+
+  async function keep(res) {
+    let data;
+    try { data = await res.json(); } catch { throw invalid(); }
+    if (typeof data?.access_token !== 'string' || data.access_token === '') throw invalid();
+    const expiresIn = Number.isFinite(data.expires_in) ? data.expires_in : 3600;
     token = data.access_token;
-    refreshToken = data.refresh_token;
-    expiresAt = now() + (data.expires_in - 60) * 1000;
+    if (typeof data.refresh_token === 'string' && data.refresh_token !== '') refreshToken = data.refresh_token;
+    expiresAt = now() + (expiresIn - 60) * 1000;
   }
 
   async function login() {
     const res = await post('/oauth/login', { email, password });
     if (!res.ok) throw new Error(`WiData: login rifiutato (${res.status})`);
-    keep(await res.json());
+    await keep(res);
   }
 
-  async function ensureToken() {
+  async function renew() {
     if (!token) return login();
-    if (now() < expiresAt) return;
     const res = await post('/oauth/token/refresh', { refresh_token: refreshToken }).catch(() => null);
-    if (res?.ok) keep(await res.json());
-    else await login();
+    if (res?.ok) {
+      try { return await keep(res); } catch { /* risposta inutilizzabile: nuovo login */ }
+    }
+    return login();
+  }
+
+  // Login e rinnovo sono condivisi: get() concorrenti aspettano la stessa promessa.
+  let pending = null;
+  async function ensureToken() {
+    if (token && now() < expiresAt) return;
+    pending ??= renew().finally(() => { pending = null; });
+    return pending;
   }
 
   async function send(path) {
@@ -45,9 +60,10 @@ export function createWidataClient({
   return {
     async get(path) {
       await ensureToken();
+      const used = token;
       let res = await send(path);
       if (res.status === 401) {
-        token = null;
+        if (token === used) token = null; // un altro get() potrebbe aver già rifatto il login
         await ensureToken();
         res = await send(path);
       }
