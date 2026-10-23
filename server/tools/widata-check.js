@@ -1,12 +1,20 @@
 // Verifica manuale: login, elenco punti, un giro completo di letture. Non stampa token né password.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { loadCredentials } from '../sources/widata/credentials.js';
 import { createWidataClient } from '../sources/widata/client.js';
 import { createWidataSource } from '../sources/widata/adapter.js';
 
 const configDir = fileURLToPath(new URL('../../config/', import.meta.url));
 const entry = JSON.parse(readFileSync(`${configDir}sources.json`, 'utf8')).sources.find((s) => s.type === 'widata');
-const { email, password } = JSON.parse(readFileSync(`${configDir}${entry.credentials}`, 'utf8'));
+let credentials;
+try {
+  credentials = loadCredentials(configDir, entry.credentials);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+const { email, password } = credentials;
 
 const client = createWidataClient({ baseUrl: entry.baseUrl, email, password });
 const stations = await client.get('/stations/env');

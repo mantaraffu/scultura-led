@@ -95,3 +95,26 @@ test('un frame non valido di un client non abbatte il server', async () => {
     rmSync(dirs.root, { recursive: true, force: true });
   }
 });
+
+test('widata.json malformato: password e percorso non compaiono in lastError né nel log', async () => {
+  const dirs = setup([
+    { type: 'widata', enabled: true, intervalSeconds: 120, staleAfterMinutes: 30, credentials: 'widata.json', metricMap: {} },
+  ]);
+  writeFileSync(join(dirs.configDir, 'widata.json'), '{"email": "a@b.it", "password": "SegretissimaPw123" oops}');
+  const logged = [];
+  const log = { info: (m) => logged.push(m), warn: (m) => logged.push(m), error: (m) => logged.push(m) };
+  const app = createApp({ ...dirs, port: 0, log });
+  try {
+    const { port } = await app.start();
+    const text = await (await fetch(`http://127.0.0.1:${port}/api/data`)).text();
+    const status = await (await fetch(`http://127.0.0.1:${port}/api/status`)).text();
+    for (const out of [text, status, logged.join('\n')]) {
+      assert.ok(!out.includes('SegretissimaPw123'));
+      assert.ok(!out.includes(dirs.root));
+    }
+    assert.match(JSON.parse(text).sources[0].lastError, /widata\.json/);
+  } finally {
+    await app.stop();
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});
