@@ -8,6 +8,9 @@ export function createStore({ path = ':memory:', metrics, staleAfterMinutes = {}
     source TEXT NOT NULL, sensor TEXT NOT NULL, metric TEXT NOT NULL,
     ts INTEGER NOT NULL, value REAL NOT NULL, trend TEXT,
     PRIMARY KEY (source, sensor, metric, ts))`);
+  db.exec('CREATE INDEX IF NOT EXISTS readings_metric_ts ON readings (metric, ts)');
+  db.exec('CREATE INDEX IF NOT EXISTS readings_ts ON readings (ts)');
+  const known = (name) => typeof name === 'string' && Object.hasOwn(metrics, name);
 
   const insert = db.prepare(
     'INSERT OR IGNORE INTO readings (source, sensor, metric, ts, value, trend) VALUES (?, ?, ?, ?, ?, ?)');
@@ -20,9 +23,10 @@ export function createStore({ path = ':memory:', metrics, staleAfterMinutes = {}
 
   const insertAll = db.transaction((readings) => {
     const accepted = [];
+    const oldest = now() - DAY_MS; // ciò che si trasmette deve stare anche nello store
     for (const r of readings) {
       const ts = Date.parse(r.ts);
-      if (!metrics[r.metric] || !Number.isFinite(r.value) || !Number.isFinite(ts)) continue;
+      if (!known(r.metric) || !Number.isFinite(r.value) || !Number.isFinite(ts) || ts < oldest) continue;
       const res = insert.run(r.source, r.sensor, r.metric, ts, r.value, r.trend ?? null);
       if (res.changes === 1) accepted.push({ ...r, ts: new Date(ts).toISOString(), trend: r.trend ?? null });
     }
@@ -36,13 +40,13 @@ export function createStore({ path = ':memory:', metrics, staleAfterMinutes = {}
       return accepted;
     },
     get(metric, sensor) {
+      if (!known(metric)) return null;
       const def = metrics[metric];
-      if (!def) return null;
       const rows = byMetric.all(metric, now() - DAY_MS).filter((r) => sensor === undefined || r.sensor === sensor);
       return aggregate(rows, def, { now: now(), staleAfterMinutes });
     },
     list() {
-      return metricNames.all(now() - DAY_MS).map((r) => r.metric).filter((m) => metrics[m]);
+      return metricNames.all(now() - DAY_MS).map((r) => r.metric).filter(known);
     },
     rows() {
       return all.all(now() - DAY_MS).map(toReading);

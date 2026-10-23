@@ -57,3 +57,35 @@ test('i dati sopravvivono alla riapertura del file', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('add scarta le letture più vecchie di 24 h: non vengono né salvate né restituite', () => {
+  const store = createStore({ metrics, now: () => T });
+  const out = store.add([r('P04', '2026-10-22T08:00:00Z', 10), r('P04', '2026-10-23T08:00:00Z', 20)]);
+  assert.deepEqual(out.map((x) => x.value), [20]);
+});
+
+test('grandezze come "constructor" o "__proto__" non passano per proprietà ereditate', () => {
+  const store = createStore({ metrics, now: () => T });
+  const out = store.add([
+    { ...r('P04', '2026-10-23T08:50:00Z', 1), metric: 'constructor' },
+    { ...r('P04', '2026-10-23T08:50:00Z', 1), metric: '__proto__' },
+  ]);
+  assert.equal(out.length, 0);
+  assert.equal(store.get('constructor'), null);
+  assert.equal(store.get('toString'), null);
+});
+
+test('indici su (metric, ts) e su ts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'store-'));
+  try {
+    const path = join(dir, 'store.db');
+    createStore({ path, metrics, now: () => T }).close();
+    const { default: Database } = await import('better-sqlite3');
+    const db = new Database(path, { readonly: true });
+    const names = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((i) => i.name);
+    db.close();
+    assert.ok(names.includes('readings_metric_ts') && names.includes('readings_ts'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

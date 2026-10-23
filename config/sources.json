@@ -25,7 +25,7 @@
     {
       "type": "simulator",
       "enabled": false,
-      "intervalSeconds": 5,
+      "intervalSeconds": 60,
       "staleAfterMinutes": 5,
       "sensors": ["SIM1", "SIM2"]
     },
