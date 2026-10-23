@@ -50,7 +50,7 @@ export function createWidataSource({ client, group, metricMap, now = () => Date.
       const end = now();
       await ensurePairs(end);
       const start = backfilled && lastEnd !== null
-        ? Math.max(end - 24 * HOUR_MS, lastEnd - OVERLAP_MS)
+        ? Math.max(end - 24 * HOUR_MS, Math.min(end - HOUR_MS, lastEnd - OVERLAP_MS))
         : end - 24 * HOUR_MS;
       const range = `datetime_start=${formatApiTime(start)}&datetime_end=${formatApiTime(end)}`;
       let current;

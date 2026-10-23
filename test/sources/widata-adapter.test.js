@@ -50,7 +50,7 @@ test('primo poll: 24 h di letture grezze più affollamento e AQI', async () => {
   assert.ok(raw[0].endsWith('datetime_start=2026-10-22T09:18:00&datetime_end=2026-10-23T09:18:00'));
 });
 
-test('poll successivi: finestra dall\'ultima fine riuscita meno 10 min e coppie non ricaricate', async () => {
+test('poll successivi: finestra di 1 h e coppie non ricaricate', async () => {
   const client = fakeClient();
   const src = createWidataSource({ client, group: 'accademia_arte_ss', metricMap, now: () => NOW });
   await src.poll();
@@ -58,7 +58,7 @@ test('poll successivi: finestra dall\'ultima fine riuscita meno 10 min e coppie 
   await src.poll();
   assert.ok(!client.paths.includes('/stations/env'));
   const raw = client.paths.filter((p) => p.includes('/data/raw/'));
-  assert.ok(raw[0].endsWith('datetime_start=2026-10-23T09:08:00&datetime_end=2026-10-23T09:18:00'));
+  assert.ok(raw[0].endsWith('datetime_start=2026-10-23T08:18:00&datetime_end=2026-10-23T09:18:00'));
 });
 
 test('tutte le coppie in errore: eccezione', async () => {
