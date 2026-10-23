@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createWidataSource } from '../../server/sources/widata/adapter.js';
+
+const fx = (f) => JSON.parse(readFileSync(new URL(`../fixtures/widata/${f}.json`, import.meta.url), 'utf8'));
+const metricMap = JSON.parse(readFileSync(new URL('../../config/sources.json', import.meta.url), 'utf8'))
+  .sources.find((s) => s.type === 'widata').metricMap;
+const NOW = Date.parse('2026-10-23T09:18:00Z');
+
+function fakeClient({ failRaw = false } = {}) {
+  const paths = [];
+  return {
+    paths,
+    async get(path) {
+      paths.push(path);
+      if (path === '/stations/env') return fx('stations_env');
+      if (path === '/sensors/group/accademia_arte_ss') return fx('sensors_group');
+      if (path === '/stations/env/v2/data/current') return fx('current');
+      if (path.includes('/data/raw/')) {
+        if (failRaw) throw new Error('WiData: errore 500');
+        if (path.startsWith('/sensors/2cf7f1c07170017c_1/data/raw/metric/pm10?')) return fx('raw_pm10_P04');
+        return { time: [], data: [] };
+      }
+      throw new Error(`percorso inatteso ${path}`);
+    },
+  };
+}
+
+test('primo poll: 24 h di letture grezze più affollamento e AQI', async () => {
+  const client = fakeClient();
+  const src = createWidataSource({ client, group: 'accademia_arte_ss', metricMap, now: () => NOW });
+  const out = await src.poll();
+
+  const pm10 = out.filter((r) => r.metric === 'pm10');
+  assert.equal(pm10.length, 97);
+  assert.deepEqual(pm10[0], { source: 'widata', sensor: 'P04', metric: 'pm10', value: 4, ts: '2026-10-22T09:19:23.000Z', trend: null });
+
+  const people = out.find((r) => r.metric === 'people');
+  assert.deepEqual(people, { source: 'widata', sensor: 'città', metric: 'people', value: 121, ts: '2026-10-23T09:10:00.000Z', trend: 'inc_high' });
+  assert.equal(out.find((r) => r.metric === 'aqi').value, 62);
+
+  const raw = client.paths.filter((p) => p.includes('/data/raw/'));
+  assert.equal(raw.length, 20);
+  assert.ok(raw[0].endsWith('datetime_start=2026-10-22T09:18:00&datetime_end=2026-10-23T09:18:00'));
+});
+
+test('poll successivi: finestra di 1 h e coppie non ricaricate', async () => {
+  const client = fakeClient();
+  const src = createWidataSource({ client, group: 'accademia_arte_ss', metricMap, now: () => NOW });
+  await src.poll();
+  client.paths.length = 0;
+  await src.poll();
+  assert.ok(!client.paths.includes('/stations/env'));
+  const raw = client.paths.filter((p) => p.includes('/data/raw/'));
+  assert.ok(raw[0].endsWith('datetime_start=2026-10-23T08:18:00&datetime_end=2026-10-23T09:18:00'));
+});
+
+test('tutte le coppie in errore: eccezione', async () => {
+  const src = createWidataSource({ client: fakeClient({ failRaw: true }), group: 'accademia_arte_ss', metricMap, now: () => NOW });
+  await assert.rejects(src.poll(), /500/);
+});
