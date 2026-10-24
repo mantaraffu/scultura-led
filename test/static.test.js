@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serveStatic } from '../server/static.js';
@@ -13,6 +13,7 @@ function setup() {
   writeFileSync(join(root, 'pub', 'dati.bin'), 'x');
   writeFileSync(join(root, 'pub', '.nascosto.js'), 'x');
   writeFileSync(join(root, 'segreto.json'), '{"password":"x"}');
+  symlinkSync('../segreto.json', join(root, 'pub', 'link.json'));
   return { root, mounts: { '/pub/': join(root, 'pub') } };
 }
 
@@ -33,7 +34,7 @@ test('niente file fuori cartella, nascosti, di tipo ignoto o inesistenti', async
   try {
     for (const path of [
       '/pub/../segreto.json', '/pub/%2e%2e/segreto.json', '/pub/..%2fsegreto.json',
-      '/pub/.nascosto.js', '/pub/dati.bin', '/pub/manca.js', '/pub/%E0%A4%A', '/altro/a.js', '/pub/a.js%00.html',
+      '/pub/.nascosto.js', '/pub/dati.bin', '/pub/manca.js', '/pub/%E0%A4%A', '/altro/a.js', '/pub/a.js%00.html', '/pub/link.json',
     ]) {
       assert.equal(await serveStatic(mounts, path), null, path);
     }

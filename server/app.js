@@ -117,6 +117,11 @@ export function createApp({
     if (req.method === 'POST' && pathname === '/api/command') {
       // Fino al pannello con password (piano 4) i comandi arrivano solo da questo computer.
       if (!isLocalAddress(req.socket.remoteAddress)) return send(403, { error: 'solo da questo computer' });
+      // Una pagina web aperta nel browser non deve poter mandare comandi.
+      if (req.headers.origin !== undefined) return send(403, { error: 'solo da questo computer' });
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) {
+        return send(415, { error: 'serve content-type application/json' });
+      }
       let msg;
       try {
         msg = JSON.parse(await readBody(req));

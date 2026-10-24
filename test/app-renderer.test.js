@@ -31,6 +31,16 @@ const rawGet = (port, path) => new Promise((resolve, reject) => {
   }).on('error', reject).end();
 });
 
+// fetch non permette di impostare Origin: uso http.request.
+const rawPost = (port, path, headers, body) => new Promise((resolve, reject) => {
+  const req = request({ host: '127.0.0.1', port, path, method: 'POST', headers }, (res) => {
+    res.resume();
+    res.on('end', () => resolve(res.statusCode));
+  });
+  req.on('error', reject);
+  req.end(body);
+});
+
 async function withApp({ layout, scenes } = {}, fn) {
   const root = mkdtempSync(join(tmpdir(), 'app-r-'));
   const configDir = join(root, 'config');
@@ -140,6 +150,18 @@ test('POST /api/command da questo computer arriva al renderer', async () => {
     assert.deepEqual(await got, { command: 'testPattern', name: 'columns', type: 'command' });
     assert.equal((await post(JSON.stringify({ command: 'formatta' }))).status, 400);
     assert.equal((await post('{non json')).status, 400);
+
+    // Niente comandi da pagine web (Origin) né con content-type "semplice".
+    const stray = [];
+    ws.on('message', (m) => stray.push(m));
+    const url = `http://127.0.0.1:${port}/api/command`;
+    const body = JSON.stringify({ command: 'softBlackout', value: true });
+    const plain = await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain' }, body });
+    assert.equal(plain.status, 415);
+    const evil = await rawPost(port, '/api/command', { 'content-type': 'application/json', origin: 'http://evil.example' }, body);
+    assert.equal(evil, 403);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(stray, []);
     ws.close();
   });
 });

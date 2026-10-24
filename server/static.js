@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 
 const TYPES = {
@@ -29,7 +29,11 @@ export async function serveStatic(mounts, pathname) {
     const type = TYPES[extname(file)];
     if (!type) return null;
     try {
-      return { type, body: await readFile(file) };
+      // Un link simbolico non deve portare fuori dalla cartella.
+      const realRoot = await realpath(root);
+      const realFile = await realpath(file);
+      if (!realFile.startsWith(realRoot + sep)) return null;
+      return { type, body: await readFile(realFile) };
     } catch {
       return null;
     }
