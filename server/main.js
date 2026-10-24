@@ -4,7 +4,9 @@ import { createApp } from './app.js';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const app = createApp({
   configDir: `${root}config`,
-  dataDir: `${root}data`,
+  dataDir: process.env.SCULTURA_DATA ?? `${root}data`,
+  sourcesFile: process.env.SCULTURA_SOURCES ?? 'sources.json',
+  rootDir: root,
   port: Number(process.env.PORT ?? 8080),
 });
 

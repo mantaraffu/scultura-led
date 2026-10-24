@@ -1,35 +1,155 @@
 import { createServer } from 'node:http';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createStore } from './store/store.js';
 import { createSource } from './sources/index.js';
 import { createRunner } from './sources/runner.js';
 import { createHub } from './hub.js';
+import { resolveLayout } from '../shared/layout.js';
+import { serveStatic } from './static.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
-export function createApp({ configDir, dataDir, port = 8080, now = () => Date.now(), log = console }) {
+const COMMANDS = new Set(['scene', 'params', 'softBrightness', 'softBlackout', 'testPattern', 'reload']);
+const LOCAL = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const JPEG = 'data:image/jpeg;base64,';
+
+export const isLocalAddress = (address) => LOCAL.has(address);
+
+const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
+
+function readBody(req, limit = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) {
+        reject(new Error('corpo troppo grande'));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+export function createApp({
+  configDir, dataDir, rootDir = join(configDir, '..'), sourcesFile = 'sources.json',
+  port = 8080, now = () => Date.now(), log = console,
+}) {
   const metrics = readJson(join(configDir, 'metrics.json'));
-  const entries = readJson(join(configDir, 'sources.json')).sources.filter((s) => s.enabled);
+  const entries = readJson(join(configDir, sourcesFile)).sources.filter((s) => s.enabled);
   const staleAfterMinutes = Object.fromEntries(entries.map((s) => [s.type, s.staleAfterMinutes]));
+
+  // Un layout sbagliato non deve impedire l'avvio: valori predefiniti e avviso nello stato.
+  let layout;
+  let layoutError = null;
+  try {
+    const file = join(configDir, 'layout.json');
+    layout = resolveLayout(existsSync(file) ? readJson(file) : {});
+  } catch (err) {
+    layoutError = err.message;
+    log.warn(`layout.json non valido, uso i valori predefiniti: ${err.message}`);
+    layout = resolveLayout({});
+  }
+
+  const scenesDir = join(rootDir, 'scenes');
+  const mounts = {
+    '/renderer/': join(rootDir, 'renderer'),
+    '/shared/': join(rootDir, 'shared'),
+    '/scenes/': scenesDir,
+    '/vendor/p5/': join(rootDir, 'node_modules', 'p5', 'lib'),
+  };
 
   mkdirSync(dataDir, { recursive: true });
   const store = createStore({ path: join(dataDir, 'store.db'), metrics, staleAfterMinutes, now });
 
-  const server = createServer((req, res) => {
+  let renderer = null;
+  let thumbnail = null;
+
+  function onHeartbeat(msg) {
+    renderer = {
+      lastHeartbeat: new Date(now()).toISOString(),
+      fps: Number.isFinite(msg.fps) ? msg.fps : null,
+      scene: text(msg.scene, 200),
+      testPattern: text(msg.testPattern, 50),
+      blackout: msg.blackout === true,
+      brightness: Number.isFinite(msg.brightness) ? msg.brightness : null,
+      errors: (Array.isArray(msg.errors) ? msg.errors.slice(-20) : []).map((e) => ({
+        scene: text(e?.scene, 200), message: text(e?.message, 300), at: text(e?.at, 40),
+      })),
+    };
+    if (typeof msg.thumbnail === 'string' && msg.thumbnail.startsWith(JPEG)) {
+      const buf = Buffer.from(msg.thumbnail.slice(JPEG.length), 'base64');
+      if (buf.length > 0 && buf.length <= 512 * 1024) thumbnail = buf;
+    }
+  }
+
+  function listScenes() {
+    try {
+      return readdirSync(scenesDir).filter((f) => f.endsWith('.js') && !f.startsWith('.') && !f.startsWith('_')).sort();
+    } catch {
+      return [];
+    }
+  }
+
+  async function handle(req, res) {
     const send = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(body));
     };
-    if (req.method === 'GET' && req.url === '/api/data') return send(200, dataView());
-    if (req.method === 'GET' && req.url === '/api/status') return send(200, { sources: statuses(), clients: hub.clients() });
-    send(404, { error: 'non trovato' });
+    const { pathname } = new URL(req.url, 'http://localhost');
+    if (req.method === 'GET' && pathname === '/') {
+      res.writeHead(302, { location: '/renderer/' });
+      return res.end();
+    }
+    if (req.method === 'GET' && pathname === '/api/data') return send(200, dataView());
+    if (req.method === 'GET' && pathname === '/api/status') {
+      return send(200, { sources: statuses(), clients: hub.clients(), renderer, layoutError });
+    }
+    if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
+    if (req.method === 'GET' && pathname === '/api/thumbnail') {
+      if (!thumbnail) return send(404, { error: 'nessuna miniatura' });
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' });
+      return res.end(thumbnail);
+    }
+    if (req.method === 'POST' && pathname === '/api/command') {
+      // Fino al pannello con password (piano 4) i comandi arrivano solo da questo computer.
+      if (!isLocalAddress(req.socket.remoteAddress)) return send(403, { error: 'solo da questo computer' });
+      let msg;
+      try {
+        msg = JSON.parse(await readBody(req));
+      } catch {
+        return send(400, { error: 'JSON non valido' });
+      }
+      if (!COMMANDS.has(msg?.command)) return send(400, { error: 'comando sconosciuto' });
+      hub.broadcast({ ...msg, type: 'command' });
+      return send(200, { ok: true, clients: hub.clients() });
+    }
+    if (req.method === 'GET') {
+      const file = await serveStatic(mounts, pathname);
+      if (file) {
+        res.writeHead(200, { 'content-type': file.type, 'cache-control': 'no-cache' });
+        return res.end(file.body);
+      }
+    }
+    return send(404, { error: 'non trovato' });
+  }
+
+  const server = createServer((req, res) => {
+    handle(req, res).catch((err) => {
+      log.warn(`Richiesta ${req.url}: ${err.message}`);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
   });
 
   const hub = createHub({
     server,
     log,
-    getSnapshot: () => ({ metrics, staleAfterMinutes, readings: store.rows() }),
+    onHeartbeat,
+    getSnapshot: () => ({ metrics, staleAfterMinutes, layout, readings: store.rows() }),
   });
 
   function ingest(readings) {

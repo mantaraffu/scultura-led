@@ -1,0 +1,11 @@
+{
+  "sources": [
+    {
+      "type": "simulator",
+      "enabled": true,
+      "intervalSeconds": 10,
+      "staleAfterMinutes": 5,
+      "sensors": ["SIM1", "SIM2", "SIM3", "SIM4"]
+    }
+  ]
+}
