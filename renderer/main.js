@@ -12,6 +12,7 @@ let socket = null;
 let layoutKey = null;
 let retryMs = 1000;
 let beats = 0;
+let lastFrameLog = -Infinity;
 
 function connect() {
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
@@ -66,14 +67,23 @@ function start(layout) {
       setInterval(beat, 1000);
     };
     p.draw = () => {
-      try { engine.frame(performance.now()); } catch (err) { console.error('Frame non disegnato:', err); }
+      try {
+        engine.frame(performance.now());
+      } catch (err) {
+        engine.frameError(err);
+        const now = performance.now();
+        if (now - lastFrameLog >= 10000) {
+          lastFrameLog = now;
+          console.error('Frame non disegnato:', err);
+        }
+      }
     };
   });
 }
 
 function beat() {
   if (!engine || socket?.readyState !== WebSocket.OPEN) return;
-  const msg = engine.heartbeat();
+  const msg = engine.heartbeat(performance.now());
   if (++beats % 2 === 0) {
     thumb.getContext('2d').drawImage(canvas.elt, 0, 0, thumb.width, thumb.height);
     msg.thumbnail = thumb.toDataURL('image/jpeg', 0.7);

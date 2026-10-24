@@ -74,7 +74,7 @@ test('eccezione in draw: errore registrato, scena successiva', async () => {
   await flush();
   assert.equal(engine.state().scene, 'b.js');
   assert.equal(a.buffer.removed, true);
-  const { errors } = engine.heartbeat();
+  const { errors } = engine.heartbeat(0);
   assert.equal(errors[0].scene, 'a.js');
   assert.match(errors[0].message, /rotta/);
   engine.frame(16);
@@ -87,21 +87,104 @@ test('setup che lancia o modulo senza draw: avanti; se sono tutte rotte, riserva
   await engine.show('a.js');
   await flush();
   assert.equal(engine.state().scene, FALLBACK);
-  assert.deepEqual(engine.heartbeat().errors.map((e) => e.scene), ['a.js', 'b.js']);
+  assert.deepEqual(engine.heartbeat(0).errors.map((e) => e.scene), ['a.js', 'b.js']);
 });
 
 test('fps sotto 30 per 10 s (dopo 2 s di tolleranza) → scena successiva', async () => {
   const a = scene();
   const b = scene();
-  const { p, engine } = setup({ 'a.js': a, 'b.js': b });
-  p.fps = 20;
+  const { engine } = setup({ 'a.js': a, 'b.js': b });
   await engine.show('a.js');
-  for (let t = 0; t < 12000; t += 100) engine.frame(t);
+  for (let t = 0; t < 12000; t += 50) engine.frame(t);
   assert.equal(engine.state().scene, 'a.js');
   engine.frame(12000);
   await flush();
   assert.equal(engine.state().scene, 'b.js');
-  assert.match(engine.heartbeat().errors[0].message, /fps/);
+  assert.match(engine.heartbeat(12000).errors[0].message, /fps/);
+});
+
+test('frame alternati da 33 e 50 ms (~24 fps): la scena viene saltata', async () => {
+  const { engine } = setup({ 'a.js': scene(), 'b.js': scene() });
+  await engine.show('a.js');
+  let t = 0;
+  for (let i = 0; t < 13000 && engine.state().scene === 'a.js'; i++) {
+    engine.frame(t);
+    t += i % 2 === 0 ? 33 : 50;
+    await flush();
+  }
+  assert.equal(engine.state().scene, 'b.js');
+  assert.ok(t < 13000);
+});
+
+test('frame ogni 16 ms per 20 s: nessun salto', async () => {
+  const { engine } = setup({ 'a.js': scene(), 'b.js': scene() });
+  await engine.show('a.js');
+  for (let t = 0; t < 20000; t += 16) engine.frame(t);
+  await flush();
+  assert.equal(engine.state().scene, 'a.js');
+});
+
+test('heartbeat: fps misurati sull\'ultimo secondo, 0 se il disegno si ferma', async () => {
+  const { engine } = setup({ 'a.js': scene() });
+  await engine.show('a.js');
+  let t = 0;
+  for (; t <= 1000; t += 16) engine.frame(t);
+  const fps = engine.heartbeat(t).fps;
+  assert.ok(fps >= 59 && fps <= 63, `fps ${fps}`);
+  assert.equal(engine.heartbeat(t + 5000).fps, 0);
+});
+
+test('frameError: errori di fila contati, una sola voce per messaggio uguale; un frame riuscito azzera', async () => {
+  const { engine } = setup({ 'a.js': scene() });
+  await engine.show('a.js');
+  assert.deepEqual(engine.heartbeat(0).frameErrors, { count: 0, message: null });
+  engine.frameError(new Error('boom'));
+  engine.frameError(new Error('boom'));
+  let hb = engine.heartbeat(0);
+  assert.deepEqual(hb.frameErrors, { count: 2, message: 'boom' });
+  assert.equal(hb.errors.filter((e) => e.scene === 'frame').length, 1);
+  engine.frame(0);
+  hb = engine.heartbeat(0);
+  assert.equal(hb.frameErrors.count, 0);
+  assert.equal(hb.frameErrors.message, null);
+});
+
+test('release di un buffer WEBGL perde il contesto', async () => {
+  const { p, engine } = setup({ 'a.js': scene(), 'b.js': scene() });
+  let lost = false;
+  const create = p.createGraphics;
+  p.createGraphics = (...args) => {
+    const g = create(...args);
+    g.drawingContext = { getExtension: (n) => (n === 'WEBGL_lose_context' ? { loseContext() { lost = true; } } : null) };
+    return g;
+  };
+  await engine.show('a.js');
+  engine.frame(0);
+  await engine.show('b.js');
+  engine.frame(100);
+  assert.equal(lost, false);
+  engine.frame(2200);
+  assert.equal(lost, true);
+});
+
+test('createGraphics della striscia che lancia: il buffer panorama viene rilasciato, avanti', async () => {
+  const pano = scene({ space: 'panorama' });
+  const { p, engine } = setup({ 'a.js': pano, 'b.js': scene() });
+  const create = p.createGraphics;
+  let calls = 0;
+  const made = [];
+  p.createGraphics = (...args) => {
+    if (++calls === 2) throw new Error('niente memoria');
+    const g = create(...args);
+    made.push(g);
+    return g;
+  };
+  await engine.show('a.js');
+  await flush();
+  assert.equal(made[0].removed, true);
+  assert.equal(pano.setups, 0);
+  assert.equal(engine.state().scene, 'b.js');
+  assert.equal(engine.heartbeat(0).errors[0].scene, 'a.js');
 });
 
 test('dissolvenza di 2 s: la precedente disegna ancora, poi viene liberata', async () => {
@@ -199,16 +282,15 @@ test('comandi: blackout, luminosità, pattern, parametri, scena, reload', async 
 
 test('heartbeat: fps, scena e al massimo 20 errori', async () => {
   const bad = scene({ draw() { throw new Error('x'); } });
-  const { p, engine } = setup({ 'a.js': bad });
-  p.fps = 59.6;
+  const { engine } = setup({ 'a.js': bad });
   for (let i = 0; i < 25; i++) {
     await engine.command({ command: 'scene', name: 'a.js' });
     engine.frame(i * 16);
     await flush();
   }
-  const hb = engine.heartbeat();
+  const hb = engine.heartbeat(24 * 16);
   assert.equal(hb.type, 'heartbeat');
-  assert.equal(hb.fps, 60);
+  assert.equal(hb.fps, 25);
   assert.equal(hb.scene, FALLBACK);
   assert.equal(hb.errors.length, 20);
   assert.equal(hb.blackout, false);

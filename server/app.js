@@ -79,6 +79,10 @@ export function createApp({
       errors: (Array.isArray(msg.errors) ? msg.errors.slice(-20) : []).map((e) => ({
         scene: text(e?.scene, 200), message: text(e?.message, 300), at: text(e?.at, 40),
       })),
+      frameErrors: {
+        count: Number.isFinite(msg.frameErrors?.count) ? msg.frameErrors.count : 0,
+        message: text(msg.frameErrors?.message, 300),
+      },
     };
     if (typeof msg.thumbnail === 'string' && msg.thumbnail.startsWith(JPEG)) {
       const buf = Buffer.from(msg.thumbnail.slice(JPEG.length), 'base64');

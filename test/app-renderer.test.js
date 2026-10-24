@@ -115,6 +115,7 @@ test('heartbeat: stato del renderer e miniatura', async () => {
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
     ws.send(JSON.stringify({
       type: 'heartbeat', fps: 58, scene: 'a.js', testPattern: null, blackout: false, brightness: 1,
+      frameErrors: { count: 3, message: 'y'.repeat(1000) },
       errors: [{ scene: 'b.js', message: 'x'.repeat(1000), at: '2026-10-24T10:00:00.000Z' }],
       thumbnail: `data:image/jpeg;base64,${jpeg.toString('base64')}`,
     }));
@@ -125,6 +126,8 @@ test('heartbeat: stato del renderer e miniatura', async () => {
     assert.equal(status.renderer.fps, 58);
     assert.equal(status.renderer.scene, 'a.js');
     assert.equal(status.renderer.errors[0].message.length, 300);
+    assert.equal(status.renderer.frameErrors.count, 3);
+    assert.equal(status.renderer.frameErrors.message.length, 300);
     assert.equal(typeof status.renderer.lastHeartbeat, 'string');
     const thumb = await fetch(`http://127.0.0.1:${port}/api/thumbnail`);
     assert.equal(thumb.headers.get('content-type'), 'image/jpeg');
@@ -132,6 +135,7 @@ test('heartbeat: stato del renderer e miniatura', async () => {
 
     ws.send(JSON.stringify({ type: 'heartbeat', fps: 30, scene: 'a.js', thumbnail: 'data:image/png;base64,AAAA' }));
     await until(async () => (await (await fetch(`http://127.0.0.1:${port}/api/status`)).json()).renderer.fps === 30);
+    assert.deepEqual((await (await fetch(`http://127.0.0.1:${port}/api/status`)).json()).renderer.frameErrors, { count: 0, message: null });
     assert.deepEqual(Buffer.from(await (await fetch(`http://127.0.0.1:${port}/api/thumbnail`)).arrayBuffer()), jpeg);
     ws.close();
   });

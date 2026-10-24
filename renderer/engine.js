@@ -16,10 +16,20 @@ function checkScene(mod) {
 
 // p5 1.11.13: Graphics.remove() su un buffer 2D lancia (il Renderer2D eredita p5.Element.remove
 // e cerca _elements nel buffer). Se succede si libera a mano: canvas fuori dal DOM, buffer fuori da p._elements.
+let warned = false;
 function release(p, g) {
   try {
+    // Un buffer WEBGL tiene il contesto finché il browser non lo raccoglie: si perde a mano (il 2D non ha getExtension).
+    try {
+      const gl = g.drawingContext;
+      if (gl && typeof gl.getExtension === 'function') gl.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch { /* il contesto potrebbe essere già perso */ }
     g.remove();
-  } catch {
+  } catch (err) {
+    if (!warned) {
+      warned = true;
+      globalThis.console?.warn?.(`p5: remove() del buffer non riuscito (${err?.message ?? err}), si libera a mano`);
+    }
     g.canvas?.remove?.();
     const i = p._elements?.indexOf(g) ?? -1;
     if (i >= 0) p._elements.splice(i, 1);
@@ -42,6 +52,16 @@ export function createEngine({ p, layout, data, load, onReload = () => {}, log =
   let blackout = false;
   let testPattern = null;
   let loadToken = 0;
+  let frameTimes = [];
+  let frameErrorCount = 0;
+  let frameErrorMessage = null;
+
+  // Frame disegnati nell'ultimo secondo (stesso orologio di frame()).
+  function fpsAt(t) {
+    let n = 0;
+    for (const ft of frameTimes) if (ft > t - 1000 && ft <= t) n++;
+    return n;
+  }
 
   function broken(file, err) {
     const message = String(err?.message ?? err).slice(0, 300);
@@ -88,16 +108,22 @@ export function createEngine({ p, layout, data, load, onReload = () => {}, log =
     const space = scene.space === 'panorama' ? 'panorama' : 'strip';
     const { width, height } = spaceSize(layout, space);
     let slot = null;
+    let buffer = null;
+    let strip = null;
     try {
-      const buffer = scene.webgl ? p.createGraphics(width, height, p.WEBGL) : p.createGraphics(width, height);
+      buffer = scene.webgl ? p.createGraphics(width, height, p.WEBGL) : p.createGraphics(width, height);
       buffer.pixelDensity(1);
-      const strip = space === 'strip' ? buffer : p.createGraphics(STRIP_W, HEIGHT);
+      strip = space === 'strip' ? buffer : p.createGraphics(STRIP_W, HEIGHT);
       if (strip !== buffer) strip.pixelDensity(1);
       const ctx = makeContext({ p: buffer, layout, space, params: resolveParams(scene.params, params), brightness });
       slot = { file, scene, space, buffer, strip, ctx, startedAt: null };
       scene.setup?.(buffer, ctx);
     } catch (err) {
-      dispose(slot);
+      if (slot) dispose(slot);
+      else {
+        if (buffer) release(p, buffer);
+        if (strip && strip !== buffer) release(p, strip);
+      }
       broken(file, err);
       return file === FALLBACK ? undefined : advance();
     }
@@ -153,26 +179,41 @@ export function createEngine({ p, layout, data, load, onReload = () => {}, log =
   }
 
   function frame(t) {
+    frameTimes.push(t);
+    while (frameTimes.length > 0 && frameTimes[0] <= t - 1000) frameTimes.shift();
     p.background(0);
-    if (blackout) return;
-    let strip;
-    if (testPattern) {
-      patternStrip.background(0);
-      patterns[testPattern](patternStrip, layout);
-      strip = patternStrip;
-    } else {
-      strip = composite(t);
+    if (!blackout) {
+      let strip;
+      if (testPattern) {
+        patternStrip.background(0);
+        patterns[testPattern](patternStrip, layout);
+        strip = patternStrip;
+      } else {
+        strip = composite(t);
+      }
+      if (strip) {
+        for (const c of outputCopies(layout)) p.image(strip, c.dx, 0, c.w, HEIGHT, c.sx, 0, c.w, HEIGHT);
+      }
+      if (brightness < 1) {
+        p.noStroke();
+        p.fill(0, 255 * (1 - brightness));
+        p.rect(0, 0, STRIP_W, HEIGHT);
+      }
+      if (!testPattern && current && current.file !== FALLBACK && guard.sample(t, fpsAt(t))) {
+        abandon(new Error('meno di 30 fps per 10 s'));
+      }
     }
-    if (strip) {
-      for (const c of outputCopies(layout)) p.image(strip, c.dx, 0, c.w, HEIGHT, c.sx, 0, c.w, HEIGHT);
-    }
-    if (brightness < 1) {
-      p.noStroke();
-      p.fill(0, 255 * (1 - brightness));
-      p.rect(0, 0, STRIP_W, HEIGHT);
-    }
-    if (!testPattern && current && current.file !== FALLBACK && guard.sample(t, p.frameRate())) {
-      abandon(new Error('meno di 30 fps per 10 s'));
+    frameErrorCount = 0;
+  }
+
+  // Un frame è fallito (chiamato da main.js): conta gli errori di fila e li rende visibili nell'heartbeat.
+  function frameError(err) {
+    frameErrorCount++;
+    frameErrorMessage = String(err?.message ?? err).slice(0, 300);
+    const last = errors.findLast((e) => e.scene === 'frame');
+    if (last?.message !== frameErrorMessage) {
+      errors.push({ scene: 'frame', message: frameErrorMessage, at: new Date().toISOString() });
+      if (errors.length > MAX_ERRORS) errors.shift();
     }
   }
 
@@ -208,14 +249,16 @@ export function createEngine({ p, layout, data, load, onReload = () => {}, log =
     frame,
     command,
     setScenes: (files) => rotation.setList(files),
-    heartbeat: () => ({
+    frameError,
+    heartbeat: (t) => ({
       type: 'heartbeat',
-      fps: Math.round(p.frameRate()),
+      fps: fpsAt(t),
       scene: current?.file ?? null,
       testPattern,
       blackout,
       brightness,
       errors: errors.slice(),
+      frameErrors: { count: frameErrorCount, message: frameErrorCount > 0 ? frameErrorMessage : null },
     }),
     state: () => ({ scene: current?.file ?? null, previous: previous?.file ?? null, brightness, blackout, testPattern }),
   };
