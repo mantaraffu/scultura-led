@@ -24,7 +24,7 @@ test('primo accesso: login e poi GET con il token', async () => {
   const client = createWidataClient({ baseUrl: BASE, email: 'e', password: 'p', fetch: f.fn });
   assert.deepEqual(await client.get('/stations/env'), { ok: true });
   assert.equal(f.calls[0].path, '/oauth/login');
-  assert.deepEqual(JSON.parse(f.calls[0].body), { email: 'e', password: 'p' });
+  assert.deepEqual(JSON.parse(f.calls[0].body), { grant_type: 'password', username: 'e', password: 'p' });
   assert.equal(f.calls[1].auth, 'Bearer A1');
 });
 
@@ -40,7 +40,7 @@ test('token scaduto: rinnovo con il refresh token', async () => {
   t = 3600 * 1000;
   await client.get('/x');
   const refresh = f.calls.find((c) => c.path === '/oauth/token/refresh');
-  assert.deepEqual(JSON.parse(refresh.body), { refresh_token: 'R1' });
+  assert.deepEqual(JSON.parse(refresh.body), { grant_type: 'refresh_token', refresh_token: 'R1' });
   assert.equal(f.calls.at(-1).auth, 'Bearer A2');
 });
 
@@ -101,7 +101,7 @@ test('risposta di login senza expires_in: durata di default 3600 s, refresh toke
   t = 2 * 3600 * 1000 + 1;
   await client.get('/x'); // la risposta del rinnovo non portava refresh_token: si riusa R1
   const second = f.calls.filter((c) => c.path === '/oauth/token/refresh').at(-1);
-  assert.deepEqual(JSON.parse(second.body), { refresh_token: 'R1' });
+  assert.deepEqual(JSON.parse(second.body), { grant_type: 'refresh_token', refresh_token: 'R1' });
 });
 
 test('risposta di login senza access_token o non JSON: errore prefissato', async () => {

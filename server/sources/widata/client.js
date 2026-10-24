@@ -28,14 +28,15 @@ export function createWidataClient({
   }
 
   async function login() {
-    const res = await post('/oauth/login', { email, password });
+    // Stile OAuth2 "password grant": il campo è username anche se contiene l'email.
+    const res = await post('/oauth/login', { grant_type: 'password', username: email, password });
     if (!res.ok) throw new Error(`WiData: login rifiutato (${res.status})`);
     await keep(res);
   }
 
   async function renew() {
     if (!token) return login();
-    const res = await post('/oauth/token/refresh', { refresh_token: refreshToken }).catch(() => null);
+    const res = await post('/oauth/token/refresh', { grant_type: 'refresh_token', refresh_token: refreshToken }).catch(() => null);
     if (res?.ok) {
       try { return await keep(res); } catch { /* risposta inutilizzabile: nuovo login */ }
     }
