@@ -14,6 +14,18 @@ function checkScene(mod) {
   return scene;
 }
 
+// p5 1.11.13: Graphics.remove() su un buffer 2D lancia (il Renderer2D eredita p5.Element.remove
+// e cerca _elements nel buffer). Se succede si libera a mano: canvas fuori dal DOM, buffer fuori da p._elements.
+function release(p, g) {
+  try {
+    g.remove();
+  } catch {
+    g.canvas?.remove?.();
+    const i = p._elements?.indexOf(g) ?? -1;
+    if (i >= 0) p._elements.splice(i, 1);
+  }
+}
+
 export function createEngine({ p, layout, data, load, onReload = () => {}, log = console }) {
   const rotation = createRotation();
   const guard = createGuard();
@@ -41,8 +53,8 @@ export function createEngine({ p, layout, data, load, onReload = () => {}, log =
 
   function dispose(slot) {
     if (!slot) return;
-    slot.buffer.remove();
-    if (slot.strip !== slot.buffer) slot.strip.remove();
+    release(p, slot.buffer);
+    if (slot.strip !== slot.buffer) release(p, slot.strip);
   }
 
   function advance() {

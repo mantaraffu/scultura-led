@@ -123,6 +123,30 @@ test('dissolvenza di 2 s: la precedente disegna ancora, poi viene liberata', asy
   assert.equal(engine.state().previous, null);
 });
 
+test('remove() di p5 che lancia: il buffer si libera a mano e il ciclo non si ferma', async () => {
+  const { p, engine } = setup({ 'a.js': scene(), 'b.js': scene() });
+  p._elements = [];
+  const canvases = [];
+  const create = p.createGraphics;
+  p.createGraphics = (...args) => {
+    const g = create(...args);
+    g.remove = () => { throw new TypeError('p5 1.11.13'); };
+    const c = { removed: false, remove() { c.removed = true; } };
+    g.canvas = c;
+    canvases.push(c);
+    p._elements.push(g);
+    return g;
+  };
+  await engine.show('a.js');
+  engine.frame(0);
+  const old = p._elements.slice();
+  await engine.show('b.js');
+  engine.frame(100);
+  assert.doesNotThrow(() => engine.frame(2200));
+  assert.ok(canvases.some((c) => c.removed));
+  assert.ok(old.every((g) => !p._elements.includes(g)));
+});
+
 test('caricamenti sovrapposti: vince l\'ultimo', async () => {
   const a = scene();
   const b = scene();

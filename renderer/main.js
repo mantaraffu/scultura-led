@@ -65,7 +65,9 @@ function start(layout) {
         .catch(() => engine.show(FALLBACK));
       setInterval(beat, 1000);
     };
-    p.draw = () => engine.frame(performance.now());
+    p.draw = () => {
+      try { engine.frame(performance.now()); } catch (err) { console.error('Frame non disegnato:', err); }
+    };
   });
 }
 
