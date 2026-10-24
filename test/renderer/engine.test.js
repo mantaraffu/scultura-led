@@ -1,0 +1,192 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { resolveLayout } from '../../shared/layout.js';
+import { createEngine, FALLBACK } from '../../renderer/engine.js';
+import { fakeP5 } from '../helpers/fake-p5.js';
+
+const quiet = { warn() {} };
+const flush = () => new Promise((r) => setImmediate(r));
+const data = { get: () => null, list: () => [] };
+
+// Scena che conta setup e draw e ricorda buffer e ctx ricevuti.
+function scene(extra = {}) {
+  const s = {
+    name: 'prova', space: 'strip', params: {}, setups: 0, draws: 0, buffer: null, ctx: null,
+    setup(p, ctx) { s.setups++; s.buffer = p; s.ctx = ctx; },
+    draw() { s.draws++; },
+    ...extra,
+  };
+  return s;
+}
+
+function setup(modules, { layout = resolveLayout(), onReload } = {}) {
+  const p = fakeP5();
+  const load = async (file) => {
+    if (!Object.hasOwn(modules, file)) throw new Error(`${file}: 404`);
+    const m = modules[file];
+    return typeof m === 'function' ? m() : { default: m };
+  };
+  const engine = createEngine({ p, layout, data, load, onReload, log: quiet });
+  engine.setScenes(Object.keys(modules));
+  return { p, engine };
+}
+
+test('scena strip: setup una volta, draw a ogni frame, colonne copiate secondo columnOrder', async () => {
+  const a = scene();
+  const { p, engine } = setup({ 'a.js': a }, { layout: resolveLayout({ columnOrder: [2, 0, 3, 1] }) });
+  await engine.show('a.js');
+  engine.frame(1000);
+  engine.frame(3500);
+  assert.equal(a.setups, 1);
+  assert.equal(a.draws, 2);
+  assert.equal(a.buffer.width, 512);
+  assert.equal(a.ctx.time, 2.5);
+  const imgs = p.callsOf('image').slice(-4);
+  assert.ok(imgs.every((args) => args[0] === a.buffer));
+  assert.deepEqual(imgs.map((args) => [args[5], args[1]]), [[0, 256], [128, 0], [256, 384], [384, 128]]);
+  assert.equal(engine.state().scene, 'a.js');
+});
+
+test('scena panorama: buffer 2304×896 ritagliato nelle 4 finestre', async () => {
+  const a = scene({ space: 'panorama' });
+  const { p, engine } = setup({ 'a.js': a });
+  await engine.show('a.js');
+  engine.frame(0);
+  assert.equal(a.buffer.width, 2304);
+  const strip = p.created.find((g) => g.callsOf('image').some((args) => args[0] === a.buffer));
+  assert.deepEqual(strip.callsOf('image').map((args) => args[5]), [224, 800, 1376, 1952]);
+  assert.ok(p.callsOf('image').slice(-4).every((args) => args[0] === strip));
+});
+
+test('webgl: true crea il buffer in modalità WEBGL', async () => {
+  const a = scene({ webgl: true });
+  const { engine } = setup({ 'a.js': a });
+  await engine.show('a.js');
+  assert.equal(a.buffer.mode, 'webgl');
+});
+
+test('eccezione in draw: errore registrato, scena successiva', async () => {
+  const a = scene({ draw() { throw new Error('rotta'); } });
+  const b = scene();
+  const { engine } = setup({ 'a.js': a, 'b.js': b });
+  await engine.show('a.js');
+  engine.frame(0);
+  await flush();
+  assert.equal(engine.state().scene, 'b.js');
+  assert.equal(a.buffer.removed, true);
+  const { errors } = engine.heartbeat();
+  assert.equal(errors[0].scene, 'a.js');
+  assert.match(errors[0].message, /rotta/);
+  engine.frame(16);
+  assert.equal(b.draws, 1);
+});
+
+test('setup che lancia o modulo senza draw: avanti; se sono tutte rotte, riserva', async () => {
+  const a = scene({ setup() { throw new Error('setup rotto'); } });
+  const { engine } = setup({ 'a.js': a, 'b.js': { name: 'senza draw' } });
+  await engine.show('a.js');
+  await flush();
+  assert.equal(engine.state().scene, FALLBACK);
+  assert.deepEqual(engine.heartbeat().errors.map((e) => e.scene), ['a.js', 'b.js']);
+});
+
+test('fps sotto 30 per 10 s (dopo 2 s di tolleranza) → scena successiva', async () => {
+  const a = scene();
+  const b = scene();
+  const { p, engine } = setup({ 'a.js': a, 'b.js': b });
+  p.fps = 20;
+  await engine.show('a.js');
+  for (let t = 0; t < 12000; t += 100) engine.frame(t);
+  assert.equal(engine.state().scene, 'a.js');
+  engine.frame(12000);
+  await flush();
+  assert.equal(engine.state().scene, 'b.js');
+  assert.match(engine.heartbeat().errors[0].message, /fps/);
+});
+
+test('dissolvenza di 2 s: la precedente disegna ancora, poi viene liberata', async () => {
+  const a = scene();
+  const b = scene();
+  const { p, engine } = setup({ 'a.js': a, 'b.js': b });
+  await engine.show('a.js');
+  engine.frame(0);
+  await engine.show('b.js');
+  engine.frame(100);
+  assert.equal(a.draws, 2);
+  assert.equal(b.draws, 1);
+  assert.equal(engine.state().previous, 'a.js');
+  const mix = p.created[0];
+  assert.ok(mix.callsOf('tint').length > 0);
+  engine.frame(2200);
+  assert.equal(a.draws, 2);
+  assert.equal(a.buffer.removed, true);
+  assert.equal(engine.state().previous, null);
+});
+
+test('caricamenti sovrapposti: vince l\'ultimo', async () => {
+  const a = scene();
+  const b = scene();
+  const slow = () => new Promise((r) => setTimeout(() => r({ default: a }), 20));
+  const { engine } = setup({ 'a.js': slow, 'b.js': b });
+  const first = engine.show('a.js');
+  await engine.show('b.js');
+  await first;
+  assert.equal(engine.state().scene, 'b.js');
+  assert.equal(a.setups, 0);
+});
+
+test('comandi: blackout, luminosità, pattern, parametri, scena, reload', async () => {
+  const a = scene({ params: { speed: { min: 0, max: 2, default: 1 } } });
+  let reloads = 0;
+  const { p, engine } = setup({ 'a.js': a }, { onReload: () => { reloads++; } });
+  await engine.command({ command: 'scene', name: 'a.js', params: { speed: 1.5 } });
+  assert.equal(a.ctx.params.speed, 1.5);
+
+  engine.command({ command: 'softBlackout', value: true });
+  const before = p.callsOf('image').length;
+  engine.frame(0);
+  assert.equal(p.callsOf('image').length, before);
+  assert.equal(a.draws, 0);
+  engine.command({ command: 'softBlackout', value: false });
+
+  engine.command({ command: 'softBrightness', value: 0.25 });
+  engine.frame(16);
+  assert.deepEqual(p.callsOf('fill').at(-1), [0, 191.25]);
+  assert.deepEqual(p.callsOf('rect').at(-1), [0, 0, 512, 896]);
+  engine.command({ command: 'softBrightness', value: 7 });
+  assert.equal(engine.state().brightness, 1);
+
+  engine.command({ command: 'testPattern', name: 'columns' });
+  const draws = a.draws;
+  engine.frame(32);
+  assert.equal(a.draws, draws);
+  assert.equal(engine.state().testPattern, 'columns');
+  engine.command({ command: 'testPattern', name: 'boh' });
+  assert.equal(engine.state().testPattern, null);
+
+  engine.command({ command: 'params', params: { speed: 9 } });
+  assert.equal(a.ctx.params.speed, 2);
+
+  engine.command({ command: 'reload' });
+  assert.equal(reloads, 1);
+  engine.command({ command: 'sconosciuto' });
+  engine.command(null);
+});
+
+test('heartbeat: fps, scena e al massimo 20 errori', async () => {
+  const bad = scene({ draw() { throw new Error('x'); } });
+  const { p, engine } = setup({ 'a.js': bad });
+  p.fps = 59.6;
+  for (let i = 0; i < 25; i++) {
+    await engine.command({ command: 'scene', name: 'a.js' });
+    engine.frame(i * 16);
+    await flush();
+  }
+  const hb = engine.heartbeat();
+  assert.equal(hb.type, 'heartbeat');
+  assert.equal(hb.fps, 60);
+  assert.equal(hb.scene, FALLBACK);
+  assert.equal(hb.errors.length, 20);
+  assert.equal(hb.blackout, false);
+  assert.equal(hb.brightness, 1);
+});
