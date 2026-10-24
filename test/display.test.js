@@ -64,3 +64,28 @@ test('valori non validi rifiutati, luminosità limitata a 0–1', async () => {
   await display.set({ brightness: 3 });
   assert.equal(display.desired().brightness, 1);
 });
+
+test('VX400 connesso che rifiuta un comando: ripiego sul renderer finché non si riconnette', async () => {
+  const sent = [];
+  const vx = fakeVx400(true);
+  vx.setMode = async () => false;
+  const display = createDisplay({ vx400: vx, broadcast: (m) => sent.push(m) });
+  assert.deepEqual(await display.set({ blackout: true }), { applied: false });
+  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: true });
+  assert.deepEqual(commandsOf(sent), [['softBrightness', 1], ['softBlackout', true]]);
+  display.vx400Changed();
+  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: false });
+});
+
+test('set manda sempre lo stato soft, senza dedup', async () => {
+  const sent = [];
+  const display = createDisplay({ broadcast: (m) => sent.push(m) });
+  await display.set({ blackout: false });
+  await display.set({ blackout: false });
+  assert.equal(sent.length, 4);
+});
+
+test('chiave presente ma senza valore rifiutata', async () => {
+  const display = createDisplay({ broadcast: () => {} });
+  await assert.rejects(display.set({ blackout: undefined }), RangeError);
+});

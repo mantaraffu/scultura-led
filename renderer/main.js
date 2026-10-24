@@ -23,7 +23,11 @@ function connect() {
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'snapshot') onSnapshot(msg);
     else if (msg.type === 'reading') data.add(msg.readings);
-    else if (msg.type === 'command') engine?.command(msg);
+    else if (msg.type === 'command') {
+      if (msg.command === 'softBrightness') display = { ...display, softBrightness: msg.value };
+      else if (msg.command === 'softBlackout') display = { ...display, softBlackout: msg.value };
+      engine?.command(msg);
+    }
   };
   socket.onclose = () => {
     socket = null;

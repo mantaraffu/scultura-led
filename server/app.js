@@ -59,7 +59,18 @@ export function createApp({
 
   // VX400: senza file o con enabled false il renderer fa da sé luminosità e blackout.
   const vx400Path = join(configDir, vx400File);
-  const vx400Config = existsSync(vx400Path) ? readJson(vx400Path) : { enabled: false };
+  let vx400Config = { enabled: false };
+  let vx400Error = null;
+  try {
+    if (existsSync(vx400Path)) vx400Config = readJson(vx400Path);
+    if (vx400Config.enabled === true && (typeof vx400Config.host !== 'string' || vx400Config.host.trim() === '')) {
+      throw new Error('host mancante');
+    }
+  } catch (err) {
+    vx400Error = err.message;
+    vx400Config = { enabled: false };
+    log.warn(`${vx400File} non valido, VX400 spento: ${err.message}`);
+  }
   let vx400 = null;
 
   const scenesDir = join(rootDir, 'scenes');
@@ -120,7 +131,7 @@ export function createApp({
     if (req.method === 'GET' && pathname === '/api/status') {
       return send(200, {
         sources: statuses(), clients: hub.clients(), renderer, layoutError,
-        vx400: vx400 ? vx400.status() : { enabled: false }, display: display.desired(),
+        vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(),
       });
     }
     if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
@@ -144,12 +155,13 @@ export function createApp({
         return send(400, { error: 'JSON non valido' });
       }
       if (msg?.command === 'brightness' || msg?.command === 'blackout') {
+        let result;
         try {
-          await display.set({ [msg.command]: msg.value });
+          result = await display.set({ [msg.command]: msg.value });
         } catch (err) {
           return send(400, { error: err.message });
         }
-        return send(200, { ok: true, display: display.desired(), vx400Connected: vx400?.status().connected ?? false });
+        return send(200, { ok: true, applied: result.applied, display: display.desired(), vx400Connected: vx400?.status().connected ?? false });
       }
       if (!COMMANDS.has(msg?.command)) return send(400, { error: 'comando sconosciuto' });
       hub.broadcast({ ...msg, type: 'command' });
