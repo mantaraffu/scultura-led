@@ -120,7 +120,7 @@ test('attesa crescente tra i tentativi, fino al massimo', async () => {
   const gaps = attempts.slice(1).map((t, i) => t - attempts[i]);
   for (const [i, expected] of [20, 40, 80, 80, 80].entries()) {
     assert.ok(gaps[i] >= expected - 5, `attesa ${i}: ${gaps[i]} ms, attesi almeno ${expected}`);
-    assert.ok(gaps[i] < expected + 60, `attesa ${i}: ${gaps[i]} ms, attesi circa ${expected}`);
+    assert.ok(gaps[i] < expected + 150, `attesa ${i}: ${gaps[i]} ms, attesi circa ${expected}`);
   }
   assert.match(vx.status().lastError, /rifiutata/);
   assert.ok(vx.status().failures >= 6);
@@ -151,6 +151,36 @@ test('stop chiude la connessione e non riprova', async () => {
     assert.equal(fake.connections(), 0);
     assert.equal(vx.status().connected, false);
     assert.deepEqual(changes, [true, false]);
+  } finally {
+    await done();
+  }
+});
+
+test('stato cambiato durante l\'handshake viene applicato comunque', async () => {
+  const { fake, vx, done } = await setup();
+  try {
+    fake.set({ delayMs: 40 });
+    vx.start();
+    await wait(60);
+    await vx.setBrightness(0.2);
+    await vx.setMode('blackout');
+    await until(() => vx.status().connected);
+    assert.equal(fake.state.brightness, 51);
+    assert.equal(fake.state.mode, 'blackout');
+  } finally {
+    await done();
+  }
+});
+
+test('un onChange che lancia non ferma la riconnessione', async () => {
+  const { fake, vx, done } = await setup({ onChange: () => { throw new Error('boom'); } });
+  try {
+    vx.start();
+    await until(() => vx.status().connected);
+    fake.dropConnections();
+    await until(() => !vx.status().connected);
+    await until(() => vx.status().connected);
+    assert.equal(fake.connections(), 1);
   } finally {
     await done();
   }

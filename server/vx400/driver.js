@@ -31,7 +31,11 @@ export function createVx400({
   function setConnected(value) {
     if (state.connected === value) return;
     state.connected = value;
-    onChange(value);
+    try {
+      onChange(value);
+    } catch (err) {
+      log.warn(`VX400: onChange ha fallito: ${err.message}`);
+    }
   }
 
   function schedule() {
@@ -51,9 +55,9 @@ export function createVx400({
     clearInterval(pingTimer);
     pingTimer = null;
     fail(err);
-    setConnected(false);
     c.close();
     schedule();
+    setConnected(false);
   }
 
   async function open() {
@@ -75,8 +79,12 @@ export function createVx400({
     c.onClose((err) => lost(c, err));
     try {
       const model = await c.request(commands.ping());
-      await c.request(commands.brightness(levelOf(desired.brightness)));
-      await c.request(commands.display(desired.mode));
+      let sent;
+      do {
+        sent = { ...desired };
+        await c.request(commands.brightness(levelOf(sent.brightness)));
+        await c.request(commands.display(sent.mode));
+      } while (sent.brightness !== desired.brightness || sent.mode !== desired.mode);
       state.model = model.toString('hex');
     } catch (err) {
       lost(c, err);
@@ -85,8 +93,8 @@ export function createVx400({
     if (conn !== c) return;
     ok();
     wait = retryMs;
-    setConnected(true);
     pingTimer = setInterval(ping, pingMs);
+    setConnected(true);
   }
 
   async function ping() {
