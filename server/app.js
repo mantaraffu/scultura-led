@@ -7,6 +7,8 @@ import { createRunner } from './sources/runner.js';
 import { createHub } from './hub.js';
 import { resolveLayout } from '../shared/layout.js';
 import { serveStatic } from './static.js';
+import { createVx400 } from './vx400/driver.js';
+import { createDisplay } from './display.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
@@ -36,6 +38,7 @@ function readBody(req, limit = 64 * 1024) {
 
 export function createApp({
   configDir, dataDir, rootDir = join(configDir, '..'), sourcesFile = 'sources.json',
+  vx400File = 'vx400.json', vx400Options = {},
   port = 8080, now = () => Date.now(), log = console,
 }) {
   const metrics = readJson(join(configDir, 'metrics.json'));
@@ -53,6 +56,11 @@ export function createApp({
     log.warn(`layout.json non valido, uso i valori predefiniti: ${err.message}`);
     layout = resolveLayout({});
   }
+
+  // VX400: senza file o con enabled false il renderer fa da sé luminosità e blackout.
+  const vx400Path = join(configDir, vx400File);
+  const vx400Config = existsSync(vx400Path) ? readJson(vx400Path) : { enabled: false };
+  let vx400 = null;
 
   const scenesDir = join(rootDir, 'scenes');
   const mounts = {
@@ -110,7 +118,10 @@ export function createApp({
     }
     if (req.method === 'GET' && pathname === '/api/data') return send(200, dataView());
     if (req.method === 'GET' && pathname === '/api/status') {
-      return send(200, { sources: statuses(), clients: hub.clients(), renderer, layoutError });
+      return send(200, {
+        sources: statuses(), clients: hub.clients(), renderer, layoutError,
+        vx400: vx400 ? vx400.status() : { enabled: false }, display: display.desired(),
+      });
     }
     if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
     if (req.method === 'GET' && pathname === '/api/thumbnail') {
@@ -131,6 +142,14 @@ export function createApp({
         msg = JSON.parse(await readBody(req));
       } catch {
         return send(400, { error: 'JSON non valido' });
+      }
+      if (msg?.command === 'brightness' || msg?.command === 'blackout') {
+        try {
+          await display.set({ [msg.command]: msg.value });
+        } catch (err) {
+          return send(400, { error: err.message });
+        }
+        return send(200, { ok: true, display: display.desired(), vx400Connected: vx400?.status().connected ?? false });
       }
       if (!COMMANDS.has(msg?.command)) return send(400, { error: 'comando sconosciuto' });
       hub.broadcast({ ...msg, type: 'command' });
@@ -158,8 +177,20 @@ export function createApp({
     server,
     log,
     onHeartbeat,
-    getSnapshot: () => ({ metrics, staleAfterMinutes, layout, readings: store.rows() }),
+    getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), readings: store.rows() }),
   });
+
+  if (vx400Config.enabled === true) {
+    vx400 = createVx400({
+      host: vx400Config.host,
+      port: vx400Config.port ?? 5200,
+      log,
+      now,
+      onChange: () => display.vx400Changed(),
+      ...vx400Options,
+    });
+  }
+  const display = createDisplay({ vx400, broadcast: (msg) => hub.broadcast(msg) });
 
   function ingest(readings) {
     const fresh = store.add(readings);
@@ -198,11 +229,13 @@ export function createApp({
     async start() {
       await new Promise((resolve) => server.listen(port, resolve));
       await Promise.all(runners.map((r) => r.start()));
+      vx400?.start();
       const actual = server.address().port;
       log.info(`Server in ascolto sulla porta ${actual}`);
       return { port: actual };
     },
     async stop() {
+      vx400?.stop();
       runners.forEach((r) => r.stop());
       await hub.close();
       await new Promise((resolve) => server.close(resolve));

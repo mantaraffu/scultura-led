@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "node server/main.js",
-    "dev": "SCULTURA_SOURCES=sources.dev.json SCULTURA_DATA=data/dev PORT=8099 node server/main.js",
+    "dev": "SCULTURA_SOURCES=sources.dev.json SCULTURA_VX400=vx400.dev.json SCULTURA_DATA=data/dev PORT=8099 node server/main.js",
     "cmd": "node server/tools/cmd.js",
     "cmd:dev": "PORT=8099 node server/tools/cmd.js",
     "test": "node --test",

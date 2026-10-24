@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { createApp } from '../server/app.js';
+import { createFakeVx400 } from '../server/vx400/fake.js';
+
+const quiet = { info() {}, warn() {}, error() {} };
+const repo = fileURLToPath(new URL('..', import.meta.url));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function until(fn, ms = 3000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('tempo scaduto');
+    await wait(20);
+  }
+}
+
+async function withApp(vx400Config, fn) {
+  const root = mkdtempSync(join(tmpdir(), 'app-vx-'));
+  const configDir = join(root, 'config');
+  mkdirSync(configDir);
+  copyFileSync(join(repo, 'config', 'metrics.json'), join(configDir, 'metrics.json'));
+  writeFileSync(join(configDir, 'sources.json'), JSON.stringify({ sources: [] }));
+  if (vx400Config) writeFileSync(join(configDir, 'vx400.json'), JSON.stringify(vx400Config));
+  const app = createApp({
+    configDir, dataDir: join(root, 'data'), rootDir: repo, port: 0, log: quiet,
+    vx400Options: { retryMs: 30, maxRetryMs: 100, pingMs: 200, timeoutMs: 200 },
+  });
+  try {
+    const { port } = await app.start();
+    const get = async (path) => (await fetch(`http://127.0.0.1:${port}${path}`)).json();
+    const command = (body) => fetch(`http://127.0.0.1:${port}/api/command`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    await fn({ port, get, command });
+  } finally {
+    await app.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('senza vx400.json: VX400 spento, il renderer fa da sé', async () => {
+  await withApp(null, async ({ port, get, command }) => {
+    const status = await get('/api/status');
+    assert.deepEqual(status.vx400, { enabled: false });
+    assert.deepEqual(status.display, { brightness: 1, blackout: false });
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const snapshot = await new Promise((resolve) => ws.once('message', (m) => resolve(JSON.parse(m))));
+    assert.deepEqual(snapshot.display, { softBrightness: 1, softBlackout: false });
+    const received = [];
+    ws.on('message', (m) => received.push(JSON.parse(m)));
+
+    const res = await command({ command: 'brightness', value: 0.4 });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body.display, { brightness: 0.4, blackout: false });
+    assert.equal(body.vx400Connected, false);
+    await until(() => received.some((m) => m.command === 'softBrightness' && m.value === 0.4));
+    assert.equal((await command({ command: 'blackout', value: 'forse' })).status, 400);
+    assert.equal((await command({ command: 'brightness', value: 'tanta' })).status, 400);
+    ws.close();
+  });
+});
+
+test('con il finto VX400: stato voluto applicato al controller, ripiego quando cade', async () => {
+  const fake = createFakeVx400();
+  const vxPort = await fake.listen();
+  try {
+    await withApp({ enabled: true, host: '127.0.0.1', port: vxPort }, async ({ port, get, command }) => {
+      await until(async () => (await get('/api/status')).vx400.connected);
+      assert.equal(fake.state.brightness, 255);
+
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const snapshot = await new Promise((resolve) => ws.once('message', (m) => resolve(JSON.parse(m))));
+      assert.deepEqual(snapshot.display, { softBrightness: 1, softBlackout: false });
+      const received = [];
+      ws.on('message', (m) => received.push(JSON.parse(m)));
+
+      await command({ command: 'brightness', value: 0.5 });
+      await command({ command: 'blackout', value: true });
+      assert.deepEqual([fake.state.brightness, fake.state.mode], [128, 'blackout']);
+
+      fake.set({ silent: true });
+      await until(async () => !(await get('/api/status')).vx400.connected);
+      await until(() => received.some((m) => m.command === 'softBlackout' && m.value === true));
+      assert.ok(received.some((m) => m.command === 'softBrightness' && m.value === 0.5));
+
+      fake.set({ silent: false });
+      fake.state.mode = null;
+      await until(async () => (await get('/api/status')).vx400.connected);
+      assert.equal(fake.state.mode, 'blackout');
+      await until(() => received.some((m) => m.command === 'softBlackout' && m.value === false));
+      ws.close();
+    });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('vx400.json con enabled false: driver non avviato', async () => {
+  await withApp({ enabled: false, host: '192.168.0.10', port: 5200 }, async ({ get }) => {
+    assert.deepEqual((await get('/api/status')).vx400, { enabled: false });
+  });
+});

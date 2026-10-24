@@ -7,6 +7,7 @@ const query = new URLSearchParams(location.search);
 const data = createData();
 const thumb = Object.assign(document.createElement('canvas'), { width: 128, height: 224 });
 let engine = null;
+let display = null;
 let canvas = null;
 let socket = null;
 let layoutKey = null;
@@ -31,8 +32,17 @@ function connect() {
   };
 }
 
+// Ripiego software di luminosità e blackout indicato dal server nello snapshot.
+function applyDisplay() {
+  if (!engine || !display) return;
+  engine.command({ command: 'softBrightness', value: display.softBrightness });
+  engine.command({ command: 'softBlackout', value: display.softBlackout });
+}
+
 function onSnapshot(snap) {
   data.load(snap);
+  display = snap.display ?? null;
+  applyDisplay();
   const key = JSON.stringify(snap.layout ?? {});
   if (layoutKey === null) {
     layoutKey = key;
@@ -56,6 +66,7 @@ function start(layout) {
         load: (file) => import(`/scenes/${encodeURIComponent(file)}?v=${Date.now()}`),
         onReload: () => location.reload(),
       });
+      applyDisplay();
       if (query.get('pattern')) engine.command({ command: 'testPattern', name: query.get('pattern') });
       fetch('/api/scenes')
         .then((res) => res.json())
