@@ -1,0 +1,82 @@
+// Colla con il browser: WebSocket, istanza p5, heartbeat e miniatura. La logica sta in engine.js.
+import { resolveLayout, STRIP_W, HEIGHT } from '../shared/layout.js';
+import { createData } from './data.js';
+import { createEngine, FALLBACK } from './engine.js';
+
+const query = new URLSearchParams(location.search);
+const data = createData();
+const thumb = Object.assign(document.createElement('canvas'), { width: 128, height: 224 });
+let engine = null;
+let canvas = null;
+let socket = null;
+let layoutKey = null;
+let retryMs = 1000;
+let beats = 0;
+
+function connect() {
+  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  socket.onopen = () => { retryMs = 1000; };
+  socket.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === 'snapshot') onSnapshot(msg);
+    else if (msg.type === 'reading') data.add(msg.readings);
+    else if (msg.type === 'command') engine?.command(msg);
+  };
+  socket.onclose = () => {
+    socket = null;
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, 10000);
+  };
+}
+
+function onSnapshot(snap) {
+  data.load(snap);
+  const key = JSON.stringify(snap.layout ?? {});
+  if (layoutKey === null) {
+    layoutKey = key;
+    start(resolveLayout(snap.layout ?? {}));
+  } else if (key !== layoutKey) {
+    location.reload(); // layout cambiato: si riparte da capo
+  }
+}
+
+function start(layout) {
+  new window.p5((p) => {
+    p.setup = () => {
+      p.pixelDensity(1);
+      canvas = p.createCanvas(STRIP_W, HEIGHT);
+      canvas.position(layout.origin.x, layout.origin.y);
+      p.frameRate(60);
+      engine = createEngine({
+        p,
+        layout,
+        data,
+        load: (file) => import(`/scenes/${encodeURIComponent(file)}?v=${Date.now()}`),
+        onReload: () => location.reload(),
+      });
+      if (query.get('pattern')) engine.command({ command: 'testPattern', name: query.get('pattern') });
+      fetch('/api/scenes')
+        .then((res) => res.json())
+        .then(({ scenes }) => {
+          engine.setScenes(scenes);
+          engine.show(query.get('scene') ?? scenes[0] ?? FALLBACK);
+        })
+        .catch(() => engine.show(FALLBACK));
+      setInterval(beat, 1000);
+    };
+    p.draw = () => engine.frame(performance.now());
+  });
+}
+
+function beat() {
+  if (!engine || socket?.readyState !== WebSocket.OPEN) return;
+  const msg = engine.heartbeat();
+  if (++beats % 2 === 0) {
+    thumb.getContext('2d').drawImage(canvas.elt, 0, 0, thumb.width, thumb.height);
+    msg.thumbnail = thumb.toDataURL('image/jpeg', 0.7);
+  }
+  socket.send(JSON.stringify(msg));
+}
+
+connect();
