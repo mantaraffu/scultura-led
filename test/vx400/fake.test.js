@@ -4,15 +4,22 @@ import { connect } from 'node:net';
 import { createFakeVx400 } from '../../server/vx400/fake.js';
 import { commands, encode, createParser } from '../../server/vx400/protocol.js';
 
-// Manda frame grezzi e raccoglie le risposte per `ms` millisecondi.
-async function exchange(port, frames, ms = 100) {
+// Manda frame grezzi e raccoglie le risposte: torna appena ne sono arrivate `expect` (per default una per
+// frame inviato), oppure allo scadere di `ms` come tetto. Per le verifiche negative usare
+// `{ expect: Infinity, ms }`, che aspetta la finestra e restituisce quello che è arrivato.
+async function exchange(port, frames, { expect = frames.length, ms = 2000 } = {}) {
   const socket = connect(port, '127.0.0.1');
   await new Promise((resolve) => socket.once('connect', resolve));
   const push = createParser();
   const replies = [];
-  socket.on('data', (chunk) => replies.push(...push(chunk)));
+  let enough;
+  const arrived = new Promise((resolve) => { enough = resolve; });
+  socket.on('data', (chunk) => {
+    replies.push(...push(chunk));
+    if (replies.length >= expect) enough();
+  });
   socket.write(Buffer.concat(frames));
-  await new Promise((resolve) => setTimeout(resolve, ms));
+  await Promise.race([arrived, new Promise((resolve) => setTimeout(resolve, ms))]);
   socket.destroy();
   return replies;
 }
@@ -59,7 +66,7 @@ test('guasti simulati: silenzio, ack di errore, ritardo, connessioni chiuse', as
   const port = await fake.listen();
   try {
     fake.set({ silent: true });
-    assert.deepEqual(await exchange(port, [encode(commands.brightness(10), 1)]), []);
+    assert.deepEqual(await exchange(port, [encode(commands.brightness(10), 1)], { expect: Infinity, ms: 100 }), []);
     assert.equal(fake.state.brightness, null);
 
     fake.set({ silent: false, ack: 2 });
@@ -67,19 +74,39 @@ test('guasti simulati: silenzio, ack di errore, ritardo, connessioni chiuse', as
     assert.equal(err.ack, 2);
     assert.equal(fake.state.brightness, null);
 
-    fake.set({ ack: 0, delayMs: 150 });
-    assert.deepEqual(await exchange(port, [encode(commands.ping(), 3)], 50), []);
-    assert.equal((await exchange(port, [encode(commands.ping(), 4)], 300)).length, 1);
+    fake.set({ ack: 0, delayMs: 300 });
+    assert.deepEqual(await exchange(port, [encode(commands.ping(), 3)], { expect: Infinity, ms: 50 }), []);
+    // La risposta ritardata del serial 3 arriva su un socket già chiuso e viene scartata.
+    const [late] = await exchange(port, [encode(commands.ping(), 4)]);
+    assert.equal(late.serial, 4);
 
     fake.set({ delayMs: 0 });
+    // Le connessioni dei passi precedenti possono essere ancora in chiusura lato server: aspettiamo che spariscano.
+    for (let i = 0; i < 100 && fake.connections() !== 0; i++) await new Promise((r) => setTimeout(r, 10));
     const socket = connect(port, '127.0.0.1');
     await new Promise((resolve) => socket.once('connect', resolve));
     const closed = new Promise((resolve) => socket.once('close', resolve));
-    for (let i = 0; i < 50 && fake.connections() === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 100 && fake.connections() !== 1; i++) await new Promise((r) => setTimeout(r, 10));
     assert.equal(fake.connections(), 1);
     fake.dropConnections();
     await closed;
   } finally {
     await fake.close();
   }
+});
+
+test('un codice di modalità sconosciuto non cambia lo stato', async () => {
+  const fake = createFakeVx400();
+  const port = await fake.listen();
+  try {
+    await exchange(port, [encode(commands.display('blackout'), 1)]);
+    await exchange(port, [encode([...commands.display('normal').slice(0, 16), 0x09, 0x00], 2)]);
+    assert.deepEqual(fake.state, { brightness: null, mode: 'blackout', testPattern: null, preset: null });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('close() risolve anche senza listen()', async () => {
+  await createFakeVx400().close();
 });
