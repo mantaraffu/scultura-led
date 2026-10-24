@@ -36,8 +36,9 @@ test('con VX400 connesso comanda il controller e il renderer resta pieno', async
   const display = createDisplay({ vx400: vx, broadcast: (m) => sent.push(m) });
   await display.set({ brightness: 0.3, blackout: true });
   assert.deepEqual(vx.calls, [['brightness', 0.3], ['mode', 'blackout']]);
-  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: false });
+  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: true }); // il nero passa sempre al renderer
   await display.set({ blackout: false });
+  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: false });
   assert.deepEqual(vx.calls.at(-1), ['mode', 'normal']);
 });
 
@@ -65,16 +66,25 @@ test('valori non validi rifiutati, luminosità limitata a 0–1', async () => {
   assert.equal(display.desired().brightness, 1);
 });
 
-test('VX400 connesso che rifiuta un comando: ripiego sul renderer finché non si riconnette', async () => {
+test('VX400 che rifiuta un comando: applied false, il driver cade e il ripiego passa al renderer', async () => {
   const sent = [];
   const vx = fakeVx400(true);
-  vx.setMode = async () => false;
+  vx.setMode = async () => { vx.connected = false; display.vx400Changed(); return false; }; // come il driver reale
   const display = createDisplay({ vx400: vx, broadcast: (m) => sent.push(m) });
-  assert.deepEqual(await display.set({ blackout: true }), { applied: false });
-  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: true });
-  assert.deepEqual(commandsOf(sent), [['softBrightness', 1], ['softBlackout', true]]);
+  assert.deepEqual(await display.set({ brightness: 0.5, blackout: true }), { applied: false });
+  assert.deepEqual(display.soft(), { softBrightness: 0.5, softBlackout: true });
+  vx.connected = true;
   display.vx400Changed();
-  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: false });
+  assert.deepEqual(display.soft(), { softBrightness: 1, softBlackout: true });
+});
+
+test('applied è true solo se ogni chiamata al driver ha restituito true', async () => {
+  const vx = fakeVx400(true);
+  const display = createDisplay({ vx400: vx, broadcast: () => {} });
+  assert.deepEqual(await display.set({ brightness: 0.5 }), { applied: true });
+  vx.setBrightness = async () => false;
+  assert.deepEqual(await display.set({ brightness: 0.4, blackout: false }), { applied: false });
+  assert.deepEqual(await createDisplay({ broadcast: () => {} }).set({ blackout: true }), { applied: true });
 });
 
 test('set manda sempre lo stato soft, senza dedup', async () => {

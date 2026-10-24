@@ -66,6 +66,11 @@ export function createApp({
     if (vx400Config.enabled === true && (typeof vx400Config.host !== 'string' || vx400Config.host.trim() === '')) {
       throw new Error('host mancante');
     }
+    if (vx400Config.enabled !== undefined && typeof vx400Config.enabled !== 'boolean') {
+      throw new Error('enabled: true o false');
+    }
+    const p = vx400Config.port;
+    if (p !== undefined && (!Number.isInteger(p) || p < 1 || p > 65535)) throw new Error('port: intero da 1 a 65535');
   } catch (err) {
     vx400Error = err.message;
     vx400Config = { enabled: false };
@@ -131,7 +136,7 @@ export function createApp({
     if (req.method === 'GET' && pathname === '/api/status') {
       return send(200, {
         sources: statuses(), clients: hub.clients(), renderer, layoutError,
-        vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(),
+        vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(), soft: display.soft(),
       });
     }
     if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });

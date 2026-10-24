@@ -24,17 +24,20 @@ export async function checkVx400({ host, port = 5200, connect = connectVx400 }) 
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [host, port] = process.argv.slice(2);
-  if (!host) {
-    console.error('Uso: npm run vx400:check -- <indirizzo> [porta]');
+  const [host, portArg] = process.argv.slice(2);
+  const port = portArg === undefined ? 5200 : Number(portArg);
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error('Uso: npm run vx400:check -- <indirizzo> [porta]  (porta: intero da 1 a 65535)');
     process.exit(1);
   }
   try {
-    const r = await checkVx400({ host, port: Number(port ?? 5200) });
+    const r = await checkVx400({ host, port });
     console.log(`Risponde. Modello: ${r.model} (${r.modelName})`);
     console.log(r.inputError ? `Stato ingresso non letto: ${r.inputError}` : `Stato ingresso (esadecimale): ${r.inputStatus}`);
   } catch (err) {
-    console.error(err.message);
+    console.error(`Il VX400 su ${host}:${port} non risponde.`);
+    console.error('Controlla: Mac sulla stessa rete? indirizzo IP letto dal pannello frontale del VX400? porta 5200? cavo di rete collegato?');
+    console.error(`Dettaglio: ${err.message}`);
     process.exit(1);
   }
 }

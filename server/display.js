@@ -3,10 +3,10 @@
 export function createDisplay({ vx400 = null, broadcast }) {
   const desired = { brightness: 1, blackout: false };
   let last = null;
-  let applied = true; // l'ultimo comando è stato accettato dal controller
 
   function soft() {
-    if (vx400?.status().connected && applied) return { softBrightness: 1, softBlackout: false };
+    // Il blackout passa sempre al renderer: nero resta nero, e copre un VX400 riavviato non ancora rilevato.
+    if (vx400?.status().connected) return { softBrightness: 1, softBlackout: desired.blackout };
     return { softBrightness: desired.brightness, softBlackout: desired.blackout };
   }
 
@@ -33,14 +33,12 @@ export function createDisplay({ vx400 = null, broadcast }) {
         desired.blackout = blackout;
         results.push(await vx400?.setMode(blackout ? 'blackout' : 'normal'));
       }
-      if (vx400?.status().connected) applied = results.every((r) => r === true);
       // Sempre, senza dedup: i comandi soft grezzi possono aver cambiato il renderer.
       push(true);
-      return { applied: !vx400 || (vx400.status().connected && applied) };
+      return { applied: !vx400 || results.every((r) => r === true) };
     },
     vx400Changed() {
       // A ogni connessione il driver riapplica tutto lo stato voluto.
-      if (vx400?.status().connected) applied = true;
       push();
     },
     soft,

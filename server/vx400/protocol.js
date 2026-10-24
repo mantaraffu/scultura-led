@@ -61,11 +61,11 @@ export function encodeResponse(header, { ack = 0, data = [] } = {}) {
   return Buffer.from([...RESPONSE, ...b, ...checksum(b)]);
 }
 
-// Quanti byte di dati può avere un frame: le richieste di lettura non ne hanno; le risposte alle scritture
-// si accettano con o senza dati.
+// Quanti byte di dati può avere un frame: le richieste di lettura non ne hanno; le risposte (anche
+// di lettura con errore) si accettano con o senza dati.
 function dataSizes(requests, code, length) {
   if (requests) return [code === 1 ? length : 0];
-  return code === 1 ? [length, 0] : [length];
+  return [length, 0];
 }
 
 // Parser a flusso: restituisce i frame completi e validi, scarta i byte spuri.

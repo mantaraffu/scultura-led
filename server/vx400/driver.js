@@ -117,7 +117,8 @@ export function createVx400({
       ok();
       return true;
     } catch (err) {
-      fail(err);
+      // Anche un ack di errore: un controller che rifiuta non è allineato, si riconnette e riapplica tutto.
+      lost(c, err);
       return false;
     }
   }

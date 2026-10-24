@@ -141,6 +141,23 @@ test('ack di errore alla connessione → non connesso, errore nello stato, nuovi
   }
 });
 
+test('ack di errore su un comando → non connesso; torna l\'ack buono → si riconnette e riapplica', async () => {
+  const { fake, vx, done } = await setup();
+  try {
+    vx.start();
+    await until(() => vx.status().connected);
+    fake.set({ ack: 2 });
+    assert.equal(await vx.setMode('blackout'), false);
+    assert.equal(vx.status().connected, false);
+    assert.match(vx.status().lastError, /ack 0x02/);
+    fake.set({ ack: 0 });
+    await until(() => vx.status().connected);
+    assert.equal(fake.state.mode, 'blackout');
+  } finally {
+    await done();
+  }
+});
+
 test('stop chiude la connessione e non riprova', async () => {
   const { fake, vx, changes, done } = await setup();
   try {

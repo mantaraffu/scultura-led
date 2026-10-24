@@ -82,6 +82,18 @@ test('parser: risposta a una scrittura con o senza i dati', () => {
   assert.deepEqual(push(withoutData).map((f) => [f.serial, f.data.length]), [[3, 0]]);
 });
 
+test('parser: risposta di lettura con errore e senza dati; due risposte nello stesso pezzo', () => {
+  const body = [1, 4, 0xfe, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 2, 0]; // ack 1, lunghezza 2, nessun dato
+  const errored = Buffer.from([0xaa, 0x55, ...body, ...checksum(body)]);
+  const [r] = createParser()(errored);
+  assert.equal(r.ack, 1);
+  assert.equal(r.length, 2);
+  assert.equal(r.data.length, 0);
+  const full = bytes('aa 55 00 05 fe 00 00 00 00 00 00 00 02 00 00 00 02 00 11 62 cf 56');
+  const frames = createParser()(Buffer.concat([full, errored]));
+  assert.deepEqual(frames.map((f) => [f.ack, f.data.length]), [[0, 2], [1, 0]]);
+});
+
 test('parser delle richieste: le letture non hanno dati, le scritture sì', () => {
   const push = createParser({ requests: true });
   const frames = push(Buffer.concat([encode(commands.ping(), 1), encode(commands.brightness(77), 2)]));

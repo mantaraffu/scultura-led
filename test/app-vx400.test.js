@@ -147,10 +147,46 @@ test('VX400 che rifiuta il comando: applied false e ripiego sul renderer', async
       assert.equal(res.status, 200);
       assert.equal((await res.json()).applied, false);
       await until(() => received.some((m) => m.command === 'softBlackout' && m.value === true));
+      await until(async () => !(await get('/api/status')).vx400.connected);
+      assert.equal((await get('/api/status')).soft.softBlackout, true);
+      fake.set({ ack: 0 });
+      await until(async () => (await get('/api/status')).vx400.connected);
+      assert.equal(fake.state.mode, 'blackout');
       ws.close();
     });
   } finally {
     await fake.close();
+  }
+});
+
+test('blackout voluto con VX400 connesso passa anche al renderer', async () => {
+  const fake = createFakeVx400();
+  const vxPort = await fake.listen();
+  try {
+    await withApp({ enabled: true, host: '127.0.0.1', port: vxPort }, async ({ get, command }) => {
+      await until(async () => (await get('/api/status')).vx400.connected);
+      assert.deepEqual((await get('/api/status')).soft, { softBrightness: 1, softBlackout: false });
+      await command({ command: 'blackout', value: true });
+      assert.deepEqual((await get('/api/status')).soft, { softBrightness: 1, softBlackout: true });
+    });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('vx400.json con enabled non booleano o porta non valida: VX400 spento con errore', async () => {
+  for (const cfg of [
+    { enabled: 'sì', host: '127.0.0.1' },
+    { enabled: true, host: '127.0.0.1', port: 0 },
+    { enabled: true, host: '127.0.0.1', port: 70000 },
+    { enabled: true, host: '127.0.0.1', port: '5200' },
+    { enabled: true, host: '127.0.0.1', port: 52.5 },
+  ]) {
+    await withApp(cfg, async ({ get }) => {
+      const v = (await get('/api/status')).vx400;
+      assert.equal(v.enabled, false, JSON.stringify(cfg));
+      assert.equal(typeof v.error, 'string');
+    });
   }
 });
 

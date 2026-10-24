@@ -12,6 +12,7 @@ test('vx400:check legge modello e ingresso senza scrivere niente', async () => {
     assert.equal(result.modelName, 'VX400');
     assert.equal(result.inputStatus.length, 512);
     assert.equal(result.inputError, null);
+    assert.equal(fake.requests.length, 2);
     assert.ok(fake.requests.every((r) => r.code === 0), 'solo letture');
     assert.deepEqual(fake.state, { brightness: null, mode: null, testPattern: null, preset: null });
   } finally {
