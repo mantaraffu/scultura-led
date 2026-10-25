@@ -113,3 +113,40 @@ test('status', () => {
   w.beat(good, 7);
   assert.deepEqual(w.status(8), { startedAt: 5, lastHealthy: 7, restartsRecent: 0, lastReboot: null });
 });
+
+test('orologio indietro di un\'ora: il silenzio si nota dopo 10 s, non dopo un\'ora', () => {
+  const w = createWatchdog();
+  w.chromeStarted(0);
+  healthy(w, S, 100 * S);
+  const j = 100 * S - 60 * MIN;
+  w.beat(good, j);
+  assert.equal(w.tick(j + 9 * S), null);
+  assert.equal(act(w.tick(j + 11 * S)), 'reload');
+});
+
+test('orologio indietro: i riavvii prima del salto non portano a un falso riavvio del Mac', () => {
+  const w = createWatchdog();
+  w.chromeStarted(0);
+  for (const t of [1, 2, 3]) assert.equal(act(w.crashed(t * S)), 'restart');
+  const j = 3 * S - 60 * MIN;
+  w.tick(j); // il tick di ogni secondo vede il salto
+  assert.equal(act(w.crashed(j + 11 * MIN)), 'restart');
+});
+
+test('lastReboot nel futuro (orologio sbagliato) viene riportato a t', () => {
+  const w = createWatchdog({ lastReboot: 10 * 60 * MIN });
+  w.chromeStarted(5 * S);
+  assert.equal(w.status(6 * S).lastReboot, 5 * S);
+});
+
+test('senza scena: la ricarica si ripete dopo 30 minuti', () => {
+  const fallback = { ...good, scene: 'fallback' };
+  const w = createWatchdog();
+  w.chromeStarted(0);
+  healthy(w, S, 300 * S, fallback);
+  w.beat(fallback, 301 * S);
+  assert.equal(act(w.tick(301 * S)), 'reload');
+  healthy(w, 302 * S, 2100 * S, fallback);
+  w.beat(fallback, 2101 * S);
+  assert.deepEqual(w.tick(2101 * S), { action: 'reload', reason: 'nessuna scena da 5 minuti' });
+});

@@ -18,7 +18,26 @@ export function createWatchdog({
   // Senza una scena vera (con blackout o pattern di collaudo è normale).
   const stuck = (msg) => !msg.blackout && !msg.testPattern && (msg.scene == null || msg.scene === 'fallback');
 
+  // Orologio tornato indietro (es. correzione NTP): sposta i tempi di sessione per tenere le durate.
+  // rebootAt resta in ora di muro, ma non oltre t: un valore futuro non deve bloccare i riavvii.
+  let lastT = null;
+  function sync(t) {
+    if (lastT !== null && t < lastT) {
+      const d = t - lastT;
+      const sh = (v) => (v === null ? null : v + d);
+      startedAt = sh(startedAt);
+      lastHealthy = sh(lastHealthy);
+      reloadAt = sh(reloadAt);
+      stuckSince = sh(stuckSince);
+      stuckReloadAt = sh(stuckReloadAt);
+      restarts = restarts.map((r) => r + d).filter((r) => r <= t);
+    }
+    lastT = t;
+    if (rebootAt !== null && rebootAt > t) rebootAt = t;
+  }
+
   function started(t) {
+    sync(t);
     startedAt = t;
     lastHealthy = null;
     reloadAt = null;
@@ -26,6 +45,7 @@ export function createWatchdog({
   }
 
   function escalate(t, reason) {
+    sync(t);
     restarts = restarts.filter((r) => t - r < restartWindowMs);
     started(t); // si riparte con la tolleranza d'avvio anche se il riavvio non va a buon fine
     if (restarts.length >= maxRestarts && (rebootAt === null || t - rebootAt >= rebootGapMs)) {
@@ -40,6 +60,7 @@ export function createWatchdog({
   return {
     chromeStarted: started,
     beat(msg, t) {
+      sync(t);
       if (healthy(msg)) {
         lastHealthy = t;
         reloadAt = null;
@@ -49,6 +70,7 @@ export function createWatchdog({
     },
     crashed: (t) => escalate(t, 'Chrome è uscito'),
     tick(t) {
+      sync(t);
       if (startedAt === null) return null;
       const since = lastHealthy ?? startedAt;
       if (t - since >= (lastHealthy === null ? startupMs : silenceMs)) {
@@ -69,7 +91,7 @@ export function createWatchdog({
       }
       return null;
     },
-    status: (t) => ({
+    status: (t) => (sync(t), {
       startedAt,
       lastHealthy,
       restartsRecent: restarts.filter((r) => t - r < restartWindowMs).length,
