@@ -96,3 +96,19 @@ test('echo ripete il messaggio; un echo incompleto o che lancia non dà fastidio
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cartella non creabile: nessun errore, gli eventi restano in memoria e nell\'eco', () => {
+  const dir = tmp();
+  try {
+    const file = join(dir, 'file');
+    writeFileSync(file, 'non sono una cartella');
+    const seen = [];
+    let log;
+    assert.doesNotThrow(() => { log = createLog({ dir: join(file, 'logs'), echo: { info: (m) => seen.push(m) } }); });
+    log.info('ancora vivo');
+    assert.equal(log.events().at(-1).message, 'ancora vivo');
+    assert.deepEqual(seen, ['ancora vivo']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

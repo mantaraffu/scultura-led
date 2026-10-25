@@ -21,12 +21,12 @@ async function until(fn, ms = 3000) {
   }
 }
 
-function makeRoot(supervisor) {
+function makeRoot(supervisor, sources = []) {
   const root = mkdtempSync(join(tmpdir(), 'app-sup-'));
   const configDir = join(root, 'config');
   mkdirSync(configDir);
   copyFileSync(join(repo, 'config', 'metrics.json'), join(configDir, 'metrics.json'));
-  writeFileSync(join(configDir, 'sources.json'), JSON.stringify({ sources: [] }));
+  writeFileSync(join(configDir, 'sources.json'), JSON.stringify({ sources }));
   if (supervisor !== undefined) writeFileSync(join(configDir, 'supervisor.json'), supervisor);
   return { root, configDir };
 }
@@ -90,5 +90,62 @@ test('senza supervisor.json il supervisore è spento; con un file sbagliato è s
       await app.stop();
       rmSync(root, { recursive: true, force: true });
     }
+  }
+});
+
+const ON = JSON.stringify({ enabled: true, kiosk: false, debugPort: 9555, reboot: false });
+
+function fakeChrome(launched) {
+  return {
+    launch: ({ args }) => {
+      launched.push(args);
+      const c = new EventEmitter();
+      c.pid = 1;
+      return c;
+    },
+    close: async () => {},
+    killOrphans: async () => {},
+    cleanExit: () => {},
+    reload: async () => {},
+    restartMac: async () => {},
+  };
+}
+
+test('Chrome parte senza aspettare il primo giro delle fonti dati (es. rete assente)', async () => {
+  const { root, configDir } = makeRoot(ON, [{ type: 'lenta', enabled: true, intervalSeconds: 60, staleAfterMinutes: 5 }]);
+  const launched = [];
+  let polls = 0;
+  const app = createApp({
+    configDir, dataDir: join(root, 'data'), rootDir: repo, port: 0, log: quiet,
+    // Una fonte che non risponde mai.
+    sourceFactory: () => ({ name: 'lenta', poll: () => { polls += 1; return new Promise(() => {}); } }),
+    supervisorOptions: fakeChrome(launched),
+  });
+  try {
+    const started = await Promise.race([app.start(), new Promise((r) => setTimeout(() => r('bloccato'), 1000))]);
+    assert.notEqual(started, 'bloccato');
+    assert.equal(polls, 1);
+    assert.equal(launched.length, 1);
+  } finally {
+    await app.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('stop durante start: il supervisore non viene creato dopo', async () => {
+  const { root, configDir } = makeRoot(ON);
+  const launched = [];
+  const app = createApp({
+    configDir, dataDir: join(root, 'data'), rootDir: repo, port: 0, log: quiet,
+    supervisorOptions: fakeChrome(launched),
+  });
+  try {
+    const starting = app.start();
+    await app.stop();
+    await starting; // finisce senza errori
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(launched.length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

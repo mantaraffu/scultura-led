@@ -28,9 +28,11 @@ function format(args) {
 }
 
 // Log su file a rotazione giornaliera e ultimi eventi in memoria (per il pannello).
-// Non lancia mai: disco pieno o cartella sparita non devono fermare l'opera.
+// Non lancia mai: disco pieno o cartella sparita non devono fermare l'opera (resta memoria ed eco).
 export function createLog({ dir, keepDays = 30, recent = 100, now = () => Date.now(), echo = null }) {
-  mkdirSync(dir, { recursive: true });
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch { /* si riprova a scrivere a ogni evento */ }
   const events = [];
   let day = null;
 

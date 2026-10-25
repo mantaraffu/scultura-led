@@ -1,10 +1,12 @@
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { createLog } from './log.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const log = createLog({
-  dir: process.env.SCULTURA_LOGS ?? `${root}logs`,
+  // Percorsi assoluti: il profilo di Chrome e i log non devono dipendere dalla cartella corrente.
+  dir: resolve(process.env.SCULTURA_LOGS ?? `${root}logs`),
   // Sotto launchd non c'è un terminale: si scrive solo nel file.
   echo: process.stdout.isTTY ? console : null,
 });
@@ -25,9 +27,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
     log.info(`Arresto (${signal})`);
     let code = 0;
     try {
+      // 10 s: Chrome ha già 5 s di grazia prima del SIGKILL.
       await Promise.race([
         app?.stop(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('arresto oltre 5 s')), 5000).unref()),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('arresto oltre 10 s')), 10000).unref()),
       ]);
     } catch (err) {
       log.error(`Errore durante lo spegnimento: ${err.message}`);
@@ -40,7 +43,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 try {
   app = createApp({
     configDir: `${root}config`,
-    dataDir: process.env.SCULTURA_DATA ?? `${root}data`,
+    dataDir: resolve(process.env.SCULTURA_DATA ?? `${root}data`),
     sourcesFile: process.env.SCULTURA_SOURCES ?? 'sources.json',
     vx400File: process.env.SCULTURA_VX400 ?? 'vx400.json',
     supervisorFile: process.env.SCULTURA_SUPERVISOR ?? 'supervisor.json',

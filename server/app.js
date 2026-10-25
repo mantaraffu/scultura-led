@@ -57,7 +57,7 @@ export function createApp({
   scheduleFile = 'schedule.json', scheduleTickMs = 30000,
   playlistFile = 'playlist.json', scenesDir: scenesDirOption = null,
   supervisorFile = 'supervisor.json', supervisorOptions = {},
-  port = 8080, now = () => Date.now(), log = console,
+  port = 8080, now = () => Date.now(), log = console, sourceFactory = createSource,
 }) {
   const metrics = readJson(join(configDir, 'metrics.json'));
   const entries = readJson(join(configDir, sourcesFile)).sources.filter((s) => s.enabled);
@@ -262,7 +262,7 @@ export function createApp({
   const broken = [];
   for (const entry of entries) {
     try {
-      const source = createSource(entry, { metrics, configDir, now });
+      const source = sourceFactory(entry, { metrics, configDir, now });
       runners.push(createRunner({ source, intervalMs: entry.intervalSeconds * 1000, onReadings: ingest, log, now }));
     } catch (err) {
       log.warn(`Fonte ${entry.type} non avviata: ${err.message}`);
@@ -281,53 +281,66 @@ export function createApp({
     return { generatedAt: new Date(now()).toISOString(), metrics: out, sources: statuses() };
   }
 
+  let stopping = false;
+  let starting = null; // avvio in corso: stop() lo aspetta prima di chiudere
+
+  async function start() {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    // Prima del VX400: un riavvio alle 03:00 non deve riaccendere l'opera nemmeno per un attimo.
+    await daySchedule.applyNow();
+    daySchedule.start();
+    vx400?.start();
+    playlist.start();
+    // Una scena aggiunta o modificata si vede subito: la playlist rilegge la lista, il renderer ricarica.
+    sceneWatcher = watchScenes({
+      dir: scenesDir,
+      onChange: () => {
+        playlist.refresh();
+        hub.command({ type: 'command', command: 'reload' });
+      },
+      log,
+    });
+    // Le fonti partono senza aspettare il primo giro: senza rete l'opera non deve restare nera.
+    for (const r of runners) {
+      Promise.resolve(r.start()).catch((err) => log.warn(`Fonte ${r.status().name}: ${err.message}`));
+    }
+    const actual = server.address().port;
+    // Chrome si avvia per ultimo, quando la pagina del renderer è già servita; non se è arrivato uno stop.
+    if (supervisorConfig.value.enabled && !stopping) {
+      const { kiosk, debugPort, reboot, chrome } = supervisorConfig.value;
+      supervisor = createSupervisor({
+        url: `http://127.0.0.1:${actual}/renderer/`,
+        profileDir: join(dataDir, 'chrome-profile'),
+        stateFile: join(dataDir, 'supervisor.json'),
+        debugPort, kiosk, reboot, binary: chrome,
+        timezone: schedule.value.timezone,
+        restartChromeAt: schedule.value.restartChromeAt,
+        now, log,
+        ...supervisorOptions,
+      });
+      await supervisor.start();
+    }
+    log.info(`Server in ascolto sulla porta ${actual}`);
+    return { port: actual };
+  }
+
   return {
     store,
     hub,
     ingest,
-    async start() {
-      await new Promise((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(port, () => {
-          server.off('error', reject);
-          resolve();
-        });
-      });
-      // Prima del VX400: un riavvio alle 03:00 non deve riaccendere l'opera nemmeno per un attimo.
-      await daySchedule.applyNow();
-      daySchedule.start();
-      vx400?.start();
-      playlist.start();
-      // Una scena aggiunta o modificata si vede subito: la playlist rilegge la lista, il renderer ricarica.
-      sceneWatcher = watchScenes({
-        dir: scenesDir,
-        onChange: () => {
-          playlist.refresh();
-          hub.command({ type: 'command', command: 'reload' });
-        },
-        log,
-      });
-      await Promise.all(runners.map((r) => r.start()));
-      const actual = server.address().port;
-      // Chrome si avvia per ultimo, quando la pagina del renderer è già servita.
-      if (supervisorConfig.value.enabled) {
-        const { kiosk, debugPort, reboot, chrome } = supervisorConfig.value;
-        supervisor = createSupervisor({
-          url: `http://127.0.0.1:${actual}/renderer/`,
-          profileDir: join(dataDir, 'chrome-profile'),
-          stateFile: join(dataDir, 'supervisor.json'),
-          debugPort, kiosk, reboot, binary: chrome,
-          timezone: schedule.value.timezone,
-          restartChromeAt: schedule.value.restartChromeAt,
-          now, log,
-          ...supervisorOptions,
-        });
-        await supervisor.start();
-      }
-      log.info(`Server in ascolto sulla porta ${actual}`);
-      return { port: actual };
+    start() {
+      starting = start();
+      return starting;
     },
     async stop() {
+      stopping = true;
+      await starting?.catch(() => {});
       await supervisor?.stop();
       daySchedule.stop();
       playlist.stop();
