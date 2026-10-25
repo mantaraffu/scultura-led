@@ -43,6 +43,8 @@ sudo ops/setup-macos.sh scultura
 
 Riaccensione automatica dopo un'interruzione di corrente, niente stop né salvaschermo, niente aggiornamenti automatici, permesso al server di riavviare il Mac (`/etc/sudoers.d/scultura-reboot`). Per vedere i comandi senza eseguirli: `ops/setup-macos.sh --dry-run`.
 
+`systemsetup` funziona solo se il Terminale ha l'accesso completo al disco (Impostazioni → Privacy e sicurezza → Accesso completo al disco → Terminale). Senza, quel passo fallisce con un messaggio e lo script prosegue con gli altri: dai l'accesso e rilancia lo script.
+
 ## 7. Avvio automatico
 
 Come utente `scultura`, nella sessione grafica (non via ssh):
@@ -56,7 +58,7 @@ Il server parte subito e a ogni login; launchd lo riavvia se si ferma. Per togli
 ## 8. Prove prima di lasciare l'opera
 
 - `curl -s http://127.0.0.1:8080/api/status`: `supervisor.running: true`, `vx400.connected: true`, `schedule` con la fascia giusta, nessun `error`.
-- Chiudi Chrome (Cmd+Q): deve riaprirsi entro pochi secondi.
+- Chiudi Chrome (Cmd+Q) **una volta sola**: deve riaprirsi entro pochi secondi. Non ripetere la prova: 3 chiusure in 10 minuti fanno riavviare il Mac (è il comportamento previsto del watchdog).
 - Riavvia il server: `launchctl kickstart -k gui/$(id -u)/it.accademiasironi.scultura`.
 - Togli la corrente al Mac mini e ridalla: l'opera deve tornare da sola, nella fascia oraria giusta.
 
