@@ -27,16 +27,5 @@ export function makeContext({ p, layout, space = 'strip', params = {}, brightnes
   };
 }
 
-// Parametri della scena: default dichiarati, valori numerici limitati a min/max, tipi rispettati.
-export function resolveParams(defs = {}, values = {}) {
-  const out = {};
-  for (const [key, def] of Object.entries(defs ?? {})) {
-    const v = values?.[key];
-    if (typeof def?.default === 'number') {
-      out[key] = Number.isFinite(v) ? Math.min(def.max ?? Infinity, Math.max(def.min ?? -Infinity, v)) : def.default;
-    } else {
-      out[key] = v !== undefined && typeof v === typeof def?.default ? v : def?.default;
-    }
-  }
-  return out;
-}
+// Parametri della scena: dichiarazione e valori validati, condivisi con il server.
+export { resolveParams } from '../shared/params.js';
