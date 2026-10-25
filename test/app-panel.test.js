@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import WebSocket from 'ws';
 import { canReadInternals, isRendererRequest } from '../server/app.js';
 import { createFakeVx400 } from '../server/vx400/fake.js';
 import { withPanelApp, SCENE, until } from './helpers/panel-app.js';
@@ -218,5 +219,42 @@ test('salva gli orari: nuovo formato su file, applicati subito, date vecchie tol
     assert.equal(bad.status, 400);
     assert.match(bad.json.error, /default: programma "Boh" inesistente/);
     assert.deepEqual(JSON.parse(readFileSync(join(configDir, 'schedule.json'), 'utf8')), file);
+  });
+});
+
+test('WebSocket del pannello: stato subito e poi ogni secondo; senza sessione niente stato', async () => {
+  await withPanelApp({ panelPushMs: 100 }, async ({ port, login }) => {
+    const cookie = await login();
+    const origin = `http://127.0.0.1:${port}`;
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=panel`, { headers: { cookie, origin } });
+    const got = [];
+    ws.on('message', (m) => got.push(JSON.parse(m)));
+    await until(() => got.length >= 2);
+    assert.equal(got[0].type, 'state');
+    assert.equal(got[0].state.opera.on, true);
+    assert.equal(got[1].type, 'state');
+    ws.close();
+    const anon = new WebSocket(`ws://127.0.0.1:${port}/ws?role=panel`, { headers: { origin } });
+    const first = await new Promise((resolve) => anon.once('message', (m) => resolve(JSON.parse(m))));
+    assert.equal(first.type, 'snapshot'); // da questo computer è un lettore, non il pannello
+    anon.close();
+    const evil = new WebSocket(`ws://127.0.0.1:${port}/ws?role=panel`, { headers: { cookie, origin: 'http://evil.example' } });
+    assert.equal((await new Promise((resolve) => evil.once('message', (m) => resolve(JSON.parse(m))))).type, 'snapshot');
+    evil.close();
+  });
+});
+
+test('prova dal vivo: chiusa la pagina del pannello che l\'ha avviata, la playlist riprende', async () => {
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE } }, async ({ port, call, login, renderer }) => {
+    const r = await renderer();
+    const cookie = await login();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=panel`, { headers: { cookie, origin: `http://127.0.0.1:${port}` } });
+    await new Promise((resolve) => ws.once('message', resolve));
+    await call('POST', '/api/panel/trial', { cookie, body: { scene: 'b.js', params: {} } });
+    await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'b.js'));
+    ws.close();
+    await until(async () => (await call('GET', '/api/panel/state', { cookie })).json.playlist.status.trial === null);
+    await until(() => r.commands().at(-1).name === 'a.js');
+    r.ws.close();
   });
 });

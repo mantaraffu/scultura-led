@@ -150,3 +150,34 @@ test('client non ammesso (canRead false): chiuso con 1008; il renderer resta amm
     await h.stop();
   }
 });
+
+test('pannello: messaggio di benvenuto, toPanels, niente letture, chiusura segnalata con la chiave', async () => {
+  const closed = [];
+  const h = await setup({
+    getSnapshot: () => ({ readings: [] }),
+    isPanel: (req) => (req.url.includes('role=panel') ? 'chiave-1' : null),
+    panelHello: () => ({ type: 'state', state: { ciao: 1 } }),
+    onPanelClose: (key) => closed.push(key),
+  });
+  try {
+    const p = new WebSocket(`${h.url}?role=panel`);
+    assert.deepEqual(await nextMessage(p), { type: 'state', state: { ciao: 1 } });
+    const reader = new WebSocket(h.url);
+    assert.equal((await nextMessage(reader)).type, 'snapshot');
+    assert.equal(h.hub.panels(), 1);
+    assert.deepEqual(h.hub.panelKeys(), ['chiave-1']);
+    const got = [];
+    p.on('message', (m) => got.push(JSON.parse(m).type));
+    h.hub.broadcast({ type: 'reading' });
+    h.hub.toPanels({ type: 'state' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(got, ['state']);
+    p.close();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(closed, ['chiave-1']);
+    assert.equal(h.hub.panels(), 0);
+    reader.close();
+  } finally {
+    await h.stop();
+  }
+});

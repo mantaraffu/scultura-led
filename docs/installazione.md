@@ -32,6 +32,8 @@ Nella cartella `config/`:
 - `vx400.json`: `enabled: true` e l'indirizzo IP fisso del VX400 concordato con l'IT.
 - `supervisor.json`: `enabled: true` (già così nel repository).
 - `schedule.json` e `playlist.json`: orari e scene.
+- Password del pannello: `npm run password` (la chiede due volte, almeno 10 caratteri). Finisce in `config/admin.json`, fuori dal repository. Se la dimentichi, rilancia lo stesso comando.
+- `panel.json` (facoltativo): `{ "secureCookies": true }` solo quando il pannello sarà raggiungibile in HTTPS da fuori.
 
 Prova a mano, come utente `scultura`: `npm run vx400:check` (controller raggiungibile), poi `npm start` e Ctrl+C.
 
@@ -58,6 +60,8 @@ Il server parte subito e a ogni login; launchd lo riavvia se si ferma. Per togli
 ## 8. Prove prima di lasciare l'opera
 
 - `curl -s http://127.0.0.1:8080/api/status`: `supervisor.running: true`, `vx400.connected: true`, `schedule` con la fascia giusta, nessun `error`.
+- `curl -s http://127.0.0.1:8080/api/panel/auth`: `configured: true` (password impostata).
+- `npm run cmd -- blackout on` spegne l'opera finché non si dà `npm run cmd -- blackout off`, anche dopo un riavvio: controlla di averla riaccesa prima di andare via.
 - Chiudi Chrome (Cmd+Q) **una volta sola**: deve riaprirsi entro pochi secondi. Non ripetere la prova: 3 chiusure in 10 minuti fanno riavviare il Mac (è il comportamento previsto del watchdog).
 - Riavvia il server: `launchctl kickstart -k gui/$(id -u)/it.accademiasironi.scultura`.
 - Togli la corrente al Mac mini e ridalla: l'opera deve tornare da sola, nella fascia oraria giusta.

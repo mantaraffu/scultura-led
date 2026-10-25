@@ -21,7 +21,7 @@ import { writeJsonAtomic } from './files.js';
 import { resolveParams } from '../shared/params.js';
 import { patterns } from '../renderer/testpatterns.js';
 import { createSessions, createLimiter } from './panel/auth.js';
-import { createPanelRoutes, resolvePanelConfig, sessionToken } from './panel/routes.js';
+import { createPanelRoutes, resolvePanelConfig, sessionToken, sameOrigin } from './panel/routes.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
@@ -60,7 +60,7 @@ export function createApp({
   playlistFile = 'playlist.json', scenesDir: scenesDirOption = null,
   supervisorFile = 'supervisor.json', supervisorOptions = {},
   adminFile = 'admin.json', panelFile = 'panel.json',
-  port = 8080, now = () => Date.now(), log = console, sourceFactory = createSource,
+  panelPushMs = 1000, port = 8080, now = () => Date.now(), log = console, sourceFactory = createSource,
 }) {
   const metrics = readJson(join(configDir, 'metrics.json'));
   const entries = readJson(join(configDir, sourcesFile)).sources.filter((s) => s.enabled);
@@ -255,6 +255,22 @@ export function createApp({
     onCatalog: (scenes) => { catalog = sanitizeCatalog(scenes); },
     isRenderer: rendererAllowed,
     canRead: (req) => canReadInternals(req, sessions),
+    // Pannello: /ws?role=panel dalla sua pagina (stessa origine) con una sessione valida.
+    isPanel: (req) => {
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.searchParams.get('role') !== 'panel' || !sameOrigin(req)) return null;
+      return sessions.check(sessionToken(req));
+    },
+    panelHello: () => ({ type: 'state', state: panelState() }),
+    onPanelClose: (key) => {
+      if (trialOwner !== key || hub.panelKeys().includes(key)) return;
+      trialOwner = null;
+      // La prova può essere già finita (scaduta, show, scena tolta): la playlist riprende solo se è ancora in corso.
+      if (playlist.status().trial !== null) {
+        playlist.endTrial();
+        log.info('Pannello chiuso durante una prova: la playlist riprende');
+      }
+    },
     getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), scene: playlist.current(), readings: store.rows() }),
   });
 
@@ -444,6 +460,7 @@ export function createApp({
   }
 
   let stopping = false;
+  let panelTimer = null;
   let starting = null; // avvio in corso: stop() lo aspetta prima di chiudere
 
   async function start() {
@@ -488,6 +505,15 @@ export function createApp({
       });
       await supervisor.start();
     }
+    // Stato in diretta per le pagine del pannello aperte.
+    panelTimer = setInterval(() => {
+      if (hub.panels() === 0) return;
+      try {
+        hub.toPanels({ type: 'state', state: panelState() });
+      } catch (err) {
+        log.warn(`Stato del pannello non inviato: ${err.message}`);
+      }
+    }, panelPushMs);
     log.info(`Server in ascolto sulla porta ${actual}`);
     return { port: actual };
   }
@@ -504,6 +530,7 @@ export function createApp({
       stopping = true;
       await starting?.catch(() => {});
       await supervisor?.stop();
+      clearInterval(panelTimer);
       opera.stop();
       playlist.stop();
       sceneWatcher?.close();

@@ -1,49 +1,67 @@
 import { WebSocketServer } from 'ws';
 
 export function createHub({
-  server, path = '/ws', getSnapshot, onHeartbeat = () => {}, onCatalog = () => {}, isRenderer = () => false, canRead = () => true, log = { warn() {} },
+  server, path = '/ws', getSnapshot, onHeartbeat = () => {}, onCatalog = () => {},
+  isRenderer = () => false, isPanel = () => null, canRead = () => true,
+  panelHello = () => ({}), onPanelClose = () => {}, log = { warn() {} },
 }) {
   const wss = new WebSocketServer({ server, path, maxPayload: 2 * 1024 * 1024 });
   // Il WebSocketServer ripete gli errori del server HTTP (es. porta occupata): senza listener il processo cadrebbe.
   wss.on('error', (err) => log.warn(`WebSocket: ${err.message}`));
   const renderers = new Set();
+  const panels = new Map(); // WebSocket del pannello → chiave della sessione
+
+  function ask(fn, req, what) {
+    try {
+      return fn(req);
+    } catch (err) {
+      log.warn(`${what} non riuscito: ${err.message}`);
+      return null;
+    }
+  }
+
+  // Chi è il client: il renderer di questo computer, il pannello con la sessione, un lettore ammesso; gli altri no.
+  function classify(req) {
+    if (ask(isRenderer, req, 'Riconoscimento del renderer') === true) return { role: 'renderer' };
+    const key = ask(isPanel, req, 'Riconoscimento del pannello');
+    if (typeof key === 'string') return { role: 'panel', key };
+    if (ask(canRead, req, 'Controllo dell\'accesso') === true) return { role: 'reader' };
+    return null;
+  }
 
   wss.on('connection', (ws, req) => {
     // Senza listener un frame malformato farebbe cadere il processo.
     ws.on('error', (err) => log.warn(`Client WebSocket: ${err.message}`));
-    // Solo il renderer locale manda heartbeat e riceve comandi: gli altri client leggono e basta.
-    let renderer = false;
-    try {
-      renderer = isRenderer(req) === true;
-    } catch (err) {
-      log.warn(`Riconoscimento del renderer non riuscito: ${err.message}`);
+    const who = classify(req);
+    if (!who) {
+      ws.close(1008, 'accesso richiesto');
+      return;
     }
-    // Gli altri client leggono soltanto, e solo se ammessi (da questo computer o con la sessione del pannello).
-    if (!renderer) {
-      let allowed = false;
-      try {
-        allowed = canRead(req) === true;
-      } catch (err) {
-        log.warn(`Controllo dell'accesso non riuscito: ${err.message}`);
-      }
-      if (!allowed) {
-        ws.close(1008, 'accesso richiesto');
-        return;
-      }
-    }
-    if (renderer) {
+    if (who.role === 'renderer') {
       renderers.add(ws);
       ws.on('close', () => renderers.delete(ws));
+    } else if (who.role === 'panel') {
+      panels.set(ws, who.key);
+      ws.on('close', () => {
+        panels.delete(ws);
+        try {
+          onPanelClose(who.key);
+        } catch (err) {
+          log.warn(`Chiusura del pannello non gestita: ${err.message}`);
+        }
+      });
     }
     try {
-      ws.send(JSON.stringify({ type: 'snapshot', ...getSnapshot() }));
+      const hello = who.role === 'panel' ? panelHello() : { type: 'snapshot', ...getSnapshot() };
+      ws.send(JSON.stringify(hello));
     } catch (err) {
       log.warn(`Snapshot non inviato: ${err.message}`);
       ws.close(1011, 'errore interno');
       return;
     }
     ws.on('message', (buf) => {
-      if (!renderer) return;
+      // Solo il renderer manda messaggi che contano: heartbeat e catalogo delle scene.
+      if (who.role !== 'renderer') return;
       let msg;
       try { msg = JSON.parse(buf); } catch { return; }
       try {
@@ -61,10 +79,14 @@ export function createHub({
   }
 
   return {
-    broadcast: (msg) => sendTo(wss.clients, msg),
+    // Letture per renderer e lettori (il pannello riceve lo stato con toPanels).
+    broadcast: (msg) => sendTo([...wss.clients].filter((c) => !panels.has(c)), msg),
     command: (msg) => sendTo(renderers, msg),
+    toPanels: (msg) => sendTo(panels.keys(), msg),
     clients: () => wss.clients.size,
     renderers: () => renderers.size,
+    panels: () => panels.size,
+    panelKeys: () => [...new Set(panels.values())],
     close() {
       for (const client of wss.clients) client.terminate();
       return new Promise((resolve) => wss.close(resolve));
