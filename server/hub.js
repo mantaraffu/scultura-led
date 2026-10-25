@@ -4,6 +4,8 @@ export function createHub({
   server, path = '/ws', getSnapshot, onHeartbeat = () => {}, isRenderer = () => false, log = { warn() {} },
 }) {
   const wss = new WebSocketServer({ server, path, maxPayload: 2 * 1024 * 1024 });
+  // Il WebSocketServer ripete gli errori del server HTTP (es. porta occupata): senza listener il processo cadrebbe.
+  wss.on('error', (err) => log.warn(`WebSocket: ${err.message}`));
   const renderers = new Set();
 
   wss.on('connection', (ws, req) => {

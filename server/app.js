@@ -162,6 +162,7 @@ export function createApp({
         schedule: { ...daySchedule.status(), error: schedule.error },
         playlist: { ...playlist.status(), error: playlistConfig.error },
         supervisor: supervisor ? supervisor.status() : { enabled: false, error: supervisorConfig.error },
+        events: typeof log.events === 'function' ? log.events() : [],
       });
     }
     if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
@@ -285,7 +286,13 @@ export function createApp({
     hub,
     ingest,
     async start() {
-      await new Promise((resolve) => server.listen(port, resolve));
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
       // Prima del VX400: un riavvio alle 03:00 non deve riaccendere l'opera nemmeno per un attimo.
       await daySchedule.applyNow();
       daySchedule.start();
