@@ -7,6 +7,7 @@ const app = createApp({
   dataDir: process.env.SCULTURA_DATA ?? `${root}data`,
   sourcesFile: process.env.SCULTURA_SOURCES ?? 'sources.json',
   vx400File: process.env.SCULTURA_VX400 ?? 'vx400.json',
+  supervisorFile: process.env.SCULTURA_SUPERVISOR ?? 'supervisor.json',
   rootDir: root,
   port: Number(process.env.PORT ?? 8080),
 });

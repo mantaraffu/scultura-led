@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveSchedule } from '../server/scheduler/schedule.js';
 import { resolvePlaylist } from '../server/scheduler/playlist.js';
+import { resolveSupervisorConfig } from '../server/supervisor/supervisor.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../config/${f}`, import.meta.url), 'utf8'));
 
@@ -27,4 +28,9 @@ test('schedule.json è valido', () => {
 
 test('playlist.json è valido', () => {
   assert.equal(resolvePlaylist(read('playlist.json')).defaultMinutes, 5);
+});
+
+test('supervisor.json acceso per il Mac mini, supervisor.dev.json spento', () => {
+  assert.equal(resolveSupervisorConfig(read('supervisor.json')).enabled, true);
+  assert.equal(resolveSupervisorConfig(read('supervisor.dev.json')).enabled, false);
 });

@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { createApp } from '../server/app.js';
+
+const quiet = { info() {}, warn() {}, error() {} };
+const repo = fileURLToPath(new URL('..', import.meta.url));
+
+async function until(fn, ms = 3000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('tempo scaduto');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+function makeRoot(supervisor) {
+  const root = mkdtempSync(join(tmpdir(), 'app-sup-'));
+  const configDir = join(root, 'config');
+  mkdirSync(configDir);
+  copyFileSync(join(repo, 'config', 'metrics.json'), join(configDir, 'metrics.json'));
+  writeFileSync(join(configDir, 'sources.json'), JSON.stringify({ sources: [] }));
+  if (supervisor !== undefined) writeFileSync(join(configDir, 'supervisor.json'), supervisor);
+  return { root, configDir };
+}
+
+test('supervisore acceso: Chrome sulla pagina del renderer, heartbeat ricevuti, chiuso allo stop', async () => {
+  const { root, configDir } = makeRoot(JSON.stringify({ enabled: true, kiosk: false, debugPort: 9555, reboot: false }));
+  const launched = [];
+  const closed = [];
+  const app = createApp({
+    configDir, dataDir: join(root, 'data'), rootDir: repo, port: 0, log: quiet,
+    supervisorOptions: {
+      launch: ({ args }) => {
+        launched.push(args);
+        const c = new EventEmitter();
+        c.pid = 1;
+        return c;
+      },
+      close: async (c) => { closed.push(c?.pid ?? null); },
+      killOrphans: async () => {},
+      cleanExit: () => {},
+      reload: async () => {},
+      restartMac: async () => {},
+    },
+  });
+  try {
+    const { port } = await app.start();
+    const args = launched[0];
+    assert.equal(args.at(-1), `http://127.0.0.1:${port}/renderer/`);
+    assert.ok(args.includes('--remote-debugging-port=9555'));
+    assert.equal(args.includes('--kiosk'), false);
+    assert.ok(args.includes(`--user-data-dir=${join(root, 'data', 'chrome-profile')}`));
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
+    await new Promise((r) => ws.once('message', r));
+    ws.send(JSON.stringify({ type: 'heartbeat', fps: 60, scene: 'barre.js', frameErrors: { count: 0 } }));
+    const status = await until(async () => {
+      const s = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
+      return s.supervisor.lastHealthy ? s : null;
+    });
+    assert.equal(status.supervisor.enabled, true);
+    assert.equal(status.supervisor.running, true);
+    ws.close();
+  } finally {
+    await app.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+  assert.deepEqual(closed, [1]);
+});
+
+test('senza supervisor.json il supervisore è spento; con un file sbagliato è spento con errore', async () => {
+  for (const [file, error] of [[undefined, null], ['{"enabled": "si"}', /enabled/]]) {
+    const { root, configDir } = makeRoot(file);
+    const app = createApp({ configDir, dataDir: join(root, 'data'), rootDir: repo, port: 0, log: quiet });
+    try {
+      const { port } = await app.start();
+      const { supervisor } = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
+      assert.equal(supervisor.enabled, false);
+      if (error === null) assert.equal(supervisor.error, null);
+      else assert.match(supervisor.error, error);
+    } finally {
+      await app.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});

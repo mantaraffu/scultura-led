@@ -13,6 +13,7 @@ import { resolveSchedule } from './scheduler/schedule.js';
 import { createDayScheduler } from './scheduler/day.js';
 import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
 import { watchScenes } from './scenes-watch.js';
+import { createSupervisor, resolveSupervisorConfig } from './supervisor/supervisor.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
@@ -55,6 +56,7 @@ export function createApp({
   vx400File = 'vx400.json', vx400Options = {},
   scheduleFile = 'schedule.json', scheduleTickMs = 30000,
   playlistFile = 'playlist.json', scenesDir: scenesDirOption = null,
+  supervisorFile = 'supervisor.json', supervisorOptions = {},
   port = 8080, now = () => Date.now(), log = console,
 }) {
   const metrics = readJson(join(configDir, 'metrics.json'));
@@ -131,6 +133,7 @@ export function createApp({
       const buf = Buffer.from(msg.thumbnail.slice(JPEG.length), 'base64');
       if (buf.length > 0 && buf.length <= 512 * 1024) thumbnail = buf;
     }
+    supervisor?.beat(msg);
   }
 
   function listScenes() {
@@ -158,6 +161,7 @@ export function createApp({
         vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(), soft: display.soft(),
         schedule: { ...daySchedule.status(), error: schedule.error },
         playlist: { ...playlist.status(), error: playlistConfig.error },
+        supervisor: supervisor ? supervisor.status() : { enabled: false, error: supervisorConfig.error },
       });
     }
     if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
@@ -243,6 +247,8 @@ export function createApp({
   const playlistConfig = optional(playlistFile, resolvePlaylist);
   const playlist = createPlaylist({ config: playlistConfig.value, listScenes, send: (msg) => hub.command(msg), now, log });
   let sceneWatcher = null;
+  const supervisorConfig = optional(supervisorFile, resolveSupervisorConfig);
+  let supervisor = null;
 
   function ingest(readings) {
     const fresh = store.add(readings);
@@ -296,10 +302,26 @@ export function createApp({
       });
       await Promise.all(runners.map((r) => r.start()));
       const actual = server.address().port;
+      // Chrome si avvia per ultimo, quando la pagina del renderer è già servita.
+      if (supervisorConfig.value.enabled) {
+        const { kiosk, debugPort, reboot, chrome } = supervisorConfig.value;
+        supervisor = createSupervisor({
+          url: `http://127.0.0.1:${actual}/renderer/`,
+          profileDir: join(dataDir, 'chrome-profile'),
+          stateFile: join(dataDir, 'supervisor.json'),
+          debugPort, kiosk, reboot, binary: chrome,
+          timezone: schedule.value.timezone,
+          restartChromeAt: schedule.value.restartChromeAt,
+          now, log,
+          ...supervisorOptions,
+        });
+        await supervisor.start();
+      }
       log.info(`Server in ascolto sulla porta ${actual}`);
       return { port: actual };
     },
     async stop() {
+      await supervisor?.stop();
       daySchedule.stop();
       playlist.stop();
       sceneWatcher?.close();
