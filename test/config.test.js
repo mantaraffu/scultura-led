@@ -20,10 +20,11 @@ test('la metricMap di widata punta solo a grandezze definite', () => {
   for (const target of Object.values(widata.metricMap)) assert.ok(metrics[target], target);
 });
 
-test('schedule.json è valido', () => {
+test('schedule.json è valido: programma "Normale", l\'opera non si spegne mai', () => {
   const s = resolveSchedule(read('schedule.json'));
   assert.equal(s.timezone, 'Europe/Rome');
-  assert.ok(s.bands.some((b) => b.blackout));
+  assert.equal(s.default, 'Normale');
+  assert.ok(Object.values(s.programs).flat().every((c) => c.blackout !== true));
 });
 
 test('playlist.json è valido', () => {

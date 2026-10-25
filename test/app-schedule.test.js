@@ -71,7 +71,7 @@ test('riavvio durante il blackout: il VX400 riceve blackout come prima modalità
 test('schedule.json sbagliato: errore nello stato, opera al 100%', async () => {
   await withApp({ raw: '{"bands": []}' }, async ({ get }) => {
     const status = await get('/api/status');
-    assert.match(status.schedule.error, /almeno una fascia/);
+    assert.match(status.schedule.error, /almeno un cambio/);
     assert.deepEqual(status.display, { brightness: 1, blackout: false });
   });
 });

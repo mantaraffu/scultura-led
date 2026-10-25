@@ -29,11 +29,11 @@ test('applica subito la fascia corrente, poi solo quando cambia', async () => {
   t = Date.parse('2026-01-01T22:30:00Z');
   assert.equal(await day.applyNow(), true);
   assert.deepEqual(applied, [
-    { band: 0, from: '00:00', brightness: 1, blackout: false },
-    { band: 1, from: '12:00', brightness: 0.5, blackout: false },
-    { band: 2, from: '22:00', brightness: null, blackout: true },
+    { program: 'Normale', change: 0, from: '00:00', brightness: 1, blackout: false },
+    { program: 'Normale', change: 1, from: '12:00', brightness: 0.5, blackout: false },
+    { program: 'Normale', change: 2, from: '22:00', brightness: null, blackout: true },
   ]);
-  assert.deepEqual(day.status(), { band: 2, from: '22:00', brightness: null, blackout: true, since: new Date(t).toISOString() });
+  assert.deepEqual(day.status(), { program: 'Normale', change: 2, from: '22:00', brightness: null, blackout: true, since: new Date(t).toISOString() });
 });
 
 test('apply che fallisce: avviso e nuovo tentativo al controllo successivo', async () => {
