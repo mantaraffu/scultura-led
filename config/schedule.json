@@ -1,0 +1,12 @@
+{
+  "timezone": "Europe/Rome",
+  "latitude": 40.7259,
+  "longitude": 8.5557,
+  "bands": [
+    { "from": "07:00", "brightness": 1 },
+    { "from": "sunset", "brightness": 0.4 },
+    { "from": "23:00", "brightness": 0.25 },
+    { "from": "01:00", "blackout": true }
+  ],
+  "restartChromeAt": "04:00"
+}

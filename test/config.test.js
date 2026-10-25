@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { resolveSchedule } from '../server/scheduler/schedule.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../config/${f}`, import.meta.url), 'utf8'));
 
@@ -15,4 +16,10 @@ test('la metricMap di widata punta solo a grandezze definite', () => {
   const metrics = read('metrics.json');
   const widata = read('sources.json').sources.find((s) => s.type === 'widata');
   for (const target of Object.values(widata.metricMap)) assert.ok(metrics[target], target);
+});
+
+test('schedule.json è valido', () => {
+  const s = resolveSchedule(read('schedule.json'));
+  assert.equal(s.timezone, 'Europe/Rome');
+  assert.ok(s.bands.some((b) => b.blackout));
 });
