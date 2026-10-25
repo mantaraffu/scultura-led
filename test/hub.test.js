@@ -15,6 +15,11 @@ async function setup(opts) {
 }
 
 const nextMessage = (ws) => new Promise((resolve) => ws.once('message', (m) => resolve(JSON.parse(m))));
+// Codice di chiusura; 'aperto' se il WebSocket non si chiude entro ms.
+const closeCode = (ws, ms = 2000) => new Promise((resolve) => {
+  const timer = setTimeout(() => { ws.terminate(); resolve('aperto'); }, ms);
+  ws.once('close', (c) => { clearTimeout(timer); resolve(c); });
+});
 
 test('onHeartbeat che lancia: registrato, il server e il client restano vivi', async () => {
   const h = await setup({ getSnapshot: () => ({ readings: [] }), isRenderer: () => true, onHeartbeat: () => { throw new Error('boom'); } });
@@ -176,6 +181,47 @@ test('pannello: messaggio di benvenuto, toPanels, niente letture, chiusura segna
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.deepEqual(closed, ['chiave-1']);
     assert.equal(h.hub.panels(), 0);
+    reader.close();
+  } finally {
+    await h.stop();
+  }
+});
+
+test('role=panel senza sessione valida: chiuso con 1008, niente ripiego su lettore', async () => {
+  const h = await setup({ getSnapshot: () => ({ readings: [] }), isPanel: () => null, canRead: () => true });
+  try {
+    const ws = new WebSocket(`${h.url}?role=panel`);
+    const got = [];
+    ws.on('message', (m) => got.push(m));
+    assert.equal(await closeCode(ws), 1008);
+    assert.deepEqual(got, []);
+    const reader = new WebSocket(h.url);
+    assert.equal((await nextMessage(reader)).type, 'snapshot');
+    reader.close();
+  } finally {
+    await h.stop();
+  }
+});
+
+test('closePanels: chiude con 1008 solo i pannelli la cui chiave soddisfa il criterio', async () => {
+  const h = await setup({
+    getSnapshot: () => ({ readings: [] }),
+    isPanel: (req) => new URL(req.url, 'http://x').searchParams.get('k'),
+    panelHello: () => ({ type: 'state' }),
+  });
+  try {
+    const a = new WebSocket(`${h.url}?role=panel&k=a`);
+    const b = new WebSocket(`${h.url}?role=panel&k=b`);
+    const reader = new WebSocket(h.url);
+    await Promise.all([nextMessage(a), nextMessage(b), nextMessage(reader)]);
+    const code = closeCode(a);
+    assert.equal(h.hub.closePanels((key) => key === 'a'), 1);
+    assert.equal(await code, 1008);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(b.readyState, WebSocket.OPEN);
+    assert.equal(reader.readyState, WebSocket.OPEN);
+    assert.deepEqual(h.hub.panelKeys(), ['b']);
+    b.close();
     reader.close();
   } finally {
     await h.stop();

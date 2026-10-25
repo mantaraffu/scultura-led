@@ -51,6 +51,12 @@ export function canReadInternals(req, sessions) {
   return isLocalRequest(req) || sessions.check(sessionToken(req)) !== null;
 }
 
+// WebSocket in lettura: da questo computer, oppure con la sessione dalla pagina di questo server
+// (il browser manda il cookie anche ai WebSocket aperti da altri siti).
+export function canReadSocket(req, sessions) {
+  return isLocalRequest(req) || (sameOrigin(req) && sessions.check(sessionToken(req)) !== null);
+}
+
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 
 export function createApp({
@@ -254,7 +260,7 @@ export function createApp({
     onHeartbeat,
     onCatalog: (scenes) => { catalog = sanitizeCatalog(scenes); },
     isRenderer: rendererAllowed,
-    canRead: (req) => canReadInternals(req, sessions),
+    canRead: (req) => canReadSocket(req, sessions),
     // Pannello: /ws?role=panel dalla sua pagina (stessa origine) con una sessione valida.
     isPanel: (req) => {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -322,6 +328,9 @@ export function createApp({
       patterns: { app: Object.keys(patterns), vx400: vx400 !== null },
     };
   }
+
+  // Pagine del pannello con la sessione chiusa o scaduta: chiuse (1008).
+  const closeStalePanels = () => hub.closePanels((key) => !sessions.valid(key));
 
   let trialOwner = null; // sessione del pannello che ha avviato la prova dal vivo
 
@@ -425,6 +434,7 @@ export function createApp({
     actions,
     getState: panelState,
     getThumbnail: () => thumbnail,
+    onSessionsChanged: closeStalePanels,
     now,
     log,
   });
@@ -509,6 +519,8 @@ export function createApp({
     panelTimer = setInterval(() => {
       if (hub.panels() === 0) return;
       try {
+        closeStalePanels();
+        if (hub.panels() === 0) return;
         hub.toPanels({ type: 'state', state: panelState() });
       } catch (err) {
         log.warn(`Stato del pannello non inviato: ${err.message}`);

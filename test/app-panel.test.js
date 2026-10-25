@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { canReadInternals, isRendererRequest } from '../server/app.js';
+import { canReadInternals, canReadSocket, isRendererRequest } from '../server/app.js';
 import { createFakeVx400 } from '../server/vx400/fake.js';
 import { withPanelApp, SCENE, until } from './helpers/panel-app.js';
 
@@ -34,6 +34,18 @@ test('canReadInternals: da questo computer sì; da fuori solo con una sessione v
   assert.equal(canReadInternals(req('192.168.1.20', 'scultura_session=altra'), sessions), false);
 });
 
+test('canReadSocket: da questo computer sì; con la sessione solo dalla stessa origine', () => {
+  const sessions = { check: (t) => (t === 'buona' ? 'k' : null) };
+  const req = (address, headers = {}) => ({ socket: { remoteAddress: address }, headers: { host: 'opera:8080', ...headers } });
+  const cookie = 'scultura_session=buona';
+  assert.equal(canReadSocket(req('127.0.0.1', { origin: 'http://evil.example' }), sessions), true);
+  assert.equal(canReadSocket(req('192.168.1.20', { cookie }), sessions), false); // senza Origin
+  assert.equal(canReadSocket(req('192.168.1.20', { cookie, origin: 'http://evil.example' }), sessions), false);
+  assert.equal(canReadSocket(req('192.168.1.20', { cookie, origin: 'http://opera:8080' }), sessions), true);
+  assert.equal(canReadSocket(req('192.168.1.20', { cookie: 'scultura_session=altra', origin: 'http://opera:8080' }), sessions), false);
+  assert.equal(canReadSocket(req('127.0.0.1', { 'x-forwarded-for': '203.0.113.9', cookie, origin: 'https://evil.example' }), sessions), false);
+});
+
 test('dietro un proxy (intestazioni inoltrate) non vale la fiducia locale', () => {
   const sessions = { check: (t) => (t === 'buona' ? 'k' : null) };
   const req = (headers) => ({ socket: { remoteAddress: '127.0.0.1' }, headers });
@@ -42,6 +54,12 @@ test('dietro un proxy (intestazioni inoltrate) non vale la fiducia locale', () =
   assert.equal(canReadInternals(req({ 'x-forwarded-for': '203.0.113.9', cookie: 'scultura_session=buona' }), sessions), true);
   assert.equal(isRendererRequest({ ...req({ forwarded: 'for=1.2.3.4' }), url: '/ws?role=renderer' }), false);
   assert.equal(isRendererRequest({ ...req({ host: 'x' }), url: '/ws?role=renderer' }), true);
+});
+
+// Codice di chiusura del WebSocket; 'aperto' se non si chiude entro ms.
+const closeCode = (ws, ms = 2000) => new Promise((resolve) => {
+  const timer = setTimeout(() => { ws.terminate(); resolve('aperto'); }, ms);
+  ws.once('close', (c) => { clearTimeout(timer); resolve(c); });
 });
 
 const SCENE_PARAMS = "export default { name: 'B', params: { s: { min: 0, max: 1, default: 0.5 } }, draw() {} };\n";
@@ -222,7 +240,7 @@ test('salva gli orari: nuovo formato su file, applicati subito, date vecchie tol
   });
 });
 
-test('WebSocket del pannello: stato subito e poi ogni secondo; senza sessione niente stato', async () => {
+test('WebSocket del pannello: stato subito e poi ogni secondo; senza sessione o da un\'altra origine chiuso (1008)', async () => {
   await withPanelApp({ panelPushMs: 100 }, async ({ port, login }) => {
     const cookie = await login();
     const origin = `http://127.0.0.1:${port}`;
@@ -234,13 +252,11 @@ test('WebSocket del pannello: stato subito e poi ogni secondo; senza sessione ni
     assert.equal(got[0].state.opera.on, true);
     assert.equal(got[1].type, 'state');
     ws.close();
+    // Chiede il pannello senza sessione o da un'altra origine: chiuso, niente ripiego su lettore.
     const anon = new WebSocket(`ws://127.0.0.1:${port}/ws?role=panel`, { headers: { origin } });
-    const first = await new Promise((resolve) => anon.once('message', (m) => resolve(JSON.parse(m))));
-    assert.equal(first.type, 'snapshot'); // da questo computer è un lettore, non il pannello
-    anon.close();
+    assert.equal(await closeCode(anon), 1008);
     const evil = new WebSocket(`ws://127.0.0.1:${port}/ws?role=panel`, { headers: { cookie, origin: 'http://evil.example' } });
-    assert.equal((await new Promise((resolve) => evil.once('message', (m) => resolve(JSON.parse(m))))).type, 'snapshot');
-    evil.close();
+    assert.equal(await closeCode(evil), 1008);
   });
 });
 
@@ -256,5 +272,49 @@ test('prova dal vivo: chiusa la pagina del pannello che l\'ha avviata, la playli
     await until(async () => (await call('GET', '/api/panel/state', { cookie })).json.playlist.status.trial === null);
     await until(() => r.commands().at(-1).name === 'a.js');
     r.ws.close();
+  });
+});
+
+// Pagina del pannello aperta con il WebSocket: messaggi ricevuti e codice di chiusura.
+async function panelSocket(port, cookie) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=panel`, { headers: { cookie, origin: `http://127.0.0.1:${port}` } });
+  const got = [];
+  const closed = closeCode(ws);
+  ws.on('message', (m) => got.push(JSON.parse(m)));
+  await until(() => got.length > 0);
+  return { ws, got, closed };
+}
+
+test('logout: il WebSocket del pannello di quella sessione si chiude (1008)', async () => {
+  await withPanelApp({ panelPushMs: 50 }, async ({ port, call, login }) => {
+    const cookie = await login();
+    const p = await panelSocket(port, cookie);
+    await call('POST', '/api/panel/logout', { cookie, body: {} });
+    assert.equal(await p.closed, 1008);
+  });
+});
+
+test('sessione scaduta: il timer del pannello chiude il WebSocket prima di mandare lo stato', async () => {
+  const t = { v: Date.parse('2026-10-25T10:00:00Z') };
+  await withPanelApp({ panelPushMs: 50, now: () => t.v }, async ({ port, login }) => {
+    const p = await panelSocket(port, await login());
+    t.v += 31 * 24 * 3600 * 1000;
+    assert.equal(await p.closed, 1008);
+  });
+});
+
+test('cambio password: si chiude il WebSocket delle altre sessioni, resta quello della sessione corrente', async () => {
+  await withPanelApp({ panelPushMs: 50 }, async ({ port, call, login }) => {
+    const mine = await login();
+    const other = await login();
+    const a = await panelSocket(port, mine);
+    const b = await panelSocket(port, other);
+    const res = await call('POST', '/api/panel/password', { cookie: mine, body: { current: 'password-di-prova', next: 'nuova-password-1' } });
+    assert.equal(res.status, 200);
+    assert.equal(await b.closed, 1008);
+    const n = a.got.length;
+    await until(() => a.got.length >= n + 2);
+    assert.equal(a.ws.readyState, WebSocket.OPEN);
+    a.ws.close();
   });
 });

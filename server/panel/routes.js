@@ -43,8 +43,17 @@ const ACTIONS = {
 
 export function createPanelRoutes({
   adminFile, sessions, limiter, secureCookies = false, actions = {}, getState, getThumbnail = () => null,
-  now = () => Date.now(), log = { info() {}, warn() {} },
+  onSessionsChanged = () => {}, now = () => Date.now(), log = { info() {}, warn() {} },
 }) {
+  // Sessioni chiuse: le pagine del pannello aperte con quelle sessioni vanno chiuse subito.
+  function sessionsChanged() {
+    try {
+      onSessionsChanged();
+    } catch (err) {
+      log.warn(`Pannello: chiusura delle pagine aperte non riuscita: ${err.message}`);
+    }
+  }
+
   const cookie = (value, maxAge) => `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secureCookies ? '; Secure' : ''}`;
 
   // Un solo controllo della password alla volta: gli accessi in parallelo non devono vedere il blocco prima che l'errore precedente sia registrato.
@@ -81,6 +90,7 @@ export function createPanelRoutes({
     }
     await writeAdmin(adminFile, next, now());
     sessions.destroyAllExcept(key);
+    sessionsChanged();
     log.info('Pannello: password cambiata, chiuse le altre sessioni');
     sendJson(res, 200, { ok: true });
   }
@@ -104,6 +114,7 @@ export function createPanelRoutes({
     if (key === null) throw new HttpError(401, 'accesso richiesto');
     if (name === 'POST /api/panel/logout') {
       sessions.destroy(token);
+      sessionsChanged();
       return sendJson(res, 200, { ok: true }, { 'set-cookie': cookie('', 0) });
     }
     if (name === 'POST /api/panel/password') return changePassword(req, res, key);

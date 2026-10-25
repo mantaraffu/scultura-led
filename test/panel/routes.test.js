@@ -9,7 +9,7 @@ import { createSessions, createLimiter, writeAdmin, readAdmin, verifyPassword } 
 import { HttpError } from '../../server/http.js';
 import { call, PASSWORD } from '../helpers/panel-app.js';
 
-async function setup({ admin = true, secureCookies = false, actions = {} } = {}) {
+async function setup({ admin = true, secureCookies = false, actions = {}, onSessionsChanged } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'routes-'));
   const adminFile = join(dir, 'admin.json');
   if (admin) await writeAdmin(adminFile, PASSWORD);
@@ -19,7 +19,7 @@ async function setup({ admin = true, secureCookies = false, actions = {} } = {})
   const sessions = createSessions({ file: join(dir, 'sessions.json'), now });
   const limiter = createLimiter({ now });
   const routes = createPanelRoutes({
-    adminFile, sessions, limiter, secureCookies, actions, now,
+    adminFile, sessions, limiter, secureCookies, actions, now, onSessionsChanged,
     getState: () => ({ stato: 'ok' }),
     getThumbnail: () => Buffer.from([0xff, 0xd8]),
     log: { info: (m) => logs.push(m), warn: (m) => logs.push(m) },
@@ -232,6 +232,23 @@ test('il cookie si rinnova con state e auth; senza sessione niente Set-Cookie', 
       const res = await s.api('GET', path, { cookie });
       assert.equal(res.headers['set-cookie'][0], `${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000; Secure`, path);
     }
+  } finally {
+    await s.done();
+  }
+});
+
+test('logout e cambio password avvisano onSessionsChanged dopo aver chiuso le sessioni', async () => {
+  const seen = [];
+  const keys = {};
+  const s = await setup({ onSessionsChanged: () => seen.push(s.sessions.valid(keys.b)) });
+  try {
+    const a = (await s.login()).cookie;
+    const b = (await s.login()).cookie;
+    keys.b = s.sessions.check(b.split('=')[1]);
+    await s.api('POST', '/api/panel/password', { cookie: a, body: { current: PASSWORD, next: 'nuova-password-1' } });
+    assert.deepEqual(seen, [false]); // b già chiusa quando arriva l'avviso
+    await s.api('POST', '/api/panel/logout', { cookie: a, body: {} });
+    assert.equal(seen.length, 2);
   } finally {
     await s.done();
   }

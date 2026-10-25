@@ -25,6 +25,8 @@ export function createHub({
     if (ask(isRenderer, req, 'Riconoscimento del renderer') === true) return { role: 'renderer' };
     const key = ask(isPanel, req, 'Riconoscimento del pannello');
     if (typeof key === 'string') return { role: 'panel', key };
+    // Chi chiede il pannello senza esserlo non diventa un lettore.
+    if (new URL(req.url ?? '/', 'http://localhost').searchParams.get('role') === 'panel') return null;
     if (ask(canRead, req, 'Controllo dell\'accesso') === true) return { role: 'reader' };
     return null;
   }
@@ -87,6 +89,17 @@ export function createHub({
     renderers: () => renderers.size,
     panels: () => panels.size,
     panelKeys: () => [...new Set(panels.values())],
+    // Chiude (1008) i WebSocket del pannello la cui sessione soddisfa predicate; restituisce quanti.
+    closePanels(predicate) {
+      let n = 0;
+      for (const [ws, key] of panels) {
+        if (!predicate(key)) continue;
+        panels.delete(ws);
+        ws.close(1008, 'sessione chiusa');
+        n++;
+      }
+      return n;
+    },
     close() {
       for (const client of wss.clients) client.terminate();
       return new Promise((resolve) => wss.close(resolve));

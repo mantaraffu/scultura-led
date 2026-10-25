@@ -117,3 +117,26 @@ test('sessions.json ha permessi 0600; destroyAllExcept("constructor") non lascia
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('valid(key): sessione esistente e non scaduta, senza rinnovarla', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sess-'));
+  try {
+    const file = join(dir, 'sessions.json');
+    let t = 0;
+    const s = createSessions({ file, now: () => t });
+    const token = s.create();
+    const key = s.check(token);
+    const before = readFileSync(file, 'utf8');
+    t = 29 * DAY;
+    assert.equal(s.valid(key), true);
+    assert.equal(readFileSync(file, 'utf8'), before); // nessun rinnovo
+    t = 30 * DAY;
+    assert.equal(s.valid(key), false); // scaduta: valid non l'ha rinnovata
+    t = 0;
+    for (const k of ['constructor', '__proto__', null, undefined, 5]) assert.equal(s.valid(k), false, String(k));
+    s.destroy(token);
+    assert.equal(s.valid(key), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

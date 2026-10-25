@@ -93,6 +93,10 @@ export function createSessions({ file, now = () => Date.now(), ttlMs = 30 * 24 *
       }
       return key;
     },
+    // true se la sessione con questa chiave esiste e non è scaduta (senza rinnovarla).
+    valid(key) {
+      return typeof key === 'string' && Object.hasOwn(sessions, key) && sessions[key] > now();
+    },
     destroy(token) {
       if (typeof token !== 'string') return;
       delete sessions[digest(token)];
