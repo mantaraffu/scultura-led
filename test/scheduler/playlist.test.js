@@ -99,7 +99,8 @@ test('current e status', () => {
   pl.start();
   assert.deepEqual(pl.current(), { name: 'a.js', params: { k: 1 } });
   assert.deepEqual(pl.status(), {
-    scene: 'a.js', index: 0, startedAt: new Date(0).toISOString(), endsAt: new Date(MIN).toISOString(), available: 1,
+    scene: 'a.js', params: { k: 1 }, index: 0, startedAt: new Date(0).toISOString(), endsAt: new Date(MIN).toISOString(),
+    available: 1, shown: false, trial: null,
   });
 });
 
@@ -118,6 +119,8 @@ test('file sbagliati: messaggi chiari', () => {
   bad({ items: [{ scene: 'a.js', minutes: -1 }] }, /voce 1: minutes/);
   bad({ items: [{ scene: 'a.js', params: [] }] }, /voce 1: params/);
   assert.deepEqual(resolvePlaylist({}), { defaultMinutes: 5, items: [] });
+  assert.deepEqual(resolvePlaylist({ items: [{ scene: 'a.js' }] }).items[0], { scene: 'a.js', minutes: 5, params: {}, enabled: true });
+  bad({ items: [{ scene: 'a.js', enabled: 'no' }] }, /voce 1: enabled/);
 });
 
 test('stop azzera la scena corrente: dopo un nuovo start il comando riparte', () => {
@@ -180,4 +183,88 @@ test('send che lancia: nessuna eccezione, timer armato, poi riparte', () => {
   timers.fire();
   assert.deepEqual(sent.map((m) => m.name), ['b.js']);
   assert.equal(timers.pending(), 1);
+});
+
+test('voci disattivate: si saltano', () => {
+  const { pl, timers, names } = setup({ items: [{ scene: 'a.js' }, { scene: 'b.js', enabled: false }, { scene: 'c.js' }] }, ['a.js', 'b.js', 'c.js']);
+  pl.start();
+  timers.fire();
+  timers.fire();
+  assert.deepEqual(names(), ['a.js', 'c.js', 'a.js']);
+});
+
+test('next: passa subito alla voce successiva', () => {
+  const { pl, timers, names } = setup({}, ['a.js', 'b.js']);
+  pl.start();
+  pl.next();
+  assert.deepEqual(names(), ['a.js', 'b.js']);
+  assert.equal(timers.pending(), 1);
+});
+
+test('show: una scena per la durata della sua voce, poi la voce dopo quella in corso', () => {
+  const { pl, sent, timers, names } = setup(
+    { items: [{ scene: 'a.js', minutes: 1 }, { scene: 'b.js', minutes: 2 }, { scene: 'c.js', minutes: 3, params: { k: 3 } }] },
+    ['a.js', 'b.js', 'c.js'],
+  );
+  pl.start();
+  pl.show('c.js');
+  assert.deepEqual(sent.at(-1), { type: 'command', command: 'scene', name: 'c.js', params: { k: 3 } });
+  assert.equal(timers.last().ms, 3 * MIN);
+  assert.equal(pl.status().shown, true);
+  timers.fire();
+  assert.deepEqual(names(), ['a.js', 'c.js', 'b.js']);
+  assert.throws(() => pl.show('x.js'), /scena non trovata: x.js/);
+});
+
+test('prova: playlist in pausa, parametri dal vivo, scade dopo 5 minuti e ripete la voce in corso', () => {
+  const { pl, sent, timers } = setup({ items: [{ scene: 'a.js', minutes: 2, params: { k: 1 } }, { scene: 'b.js' }] }, ['a.js', 'b.js']);
+  pl.start();
+  pl.trial('b.js', { k: 2 });
+  assert.deepEqual(sent.at(-1), { type: 'command', command: 'scene', name: 'b.js', params: { k: 2 } });
+  assert.equal(timers.pending(), 1);
+  assert.equal(timers.last().ms, 5 * MIN);
+  pl.trial('b.js', { k: 3 });
+  assert.deepEqual(sent.at(-1), { type: 'command', command: 'params', params: { k: 3 } });
+  assert.equal(timers.pending(), 1);
+  assert.deepEqual(pl.current(), { name: 'b.js', params: { k: 3 } });
+  assert.deepEqual(pl.status().trial, { scene: 'b.js', params: { k: 3 }, endsAt: new Date(5 * MIN).toISOString() });
+  const before = sent.length;
+  pl.next();
+  assert.equal(sent.length, before);
+  timers.fire();
+  assert.deepEqual(sent.at(-1), { type: 'command', command: 'scene', name: 'a.js', params: { k: 1 } });
+  assert.equal(pl.status().trial, null);
+  assert.equal(timers.last().ms, 2 * MIN);
+});
+
+test('endTrial termina subito; prova su una scena che non c\'è: errore', () => {
+  const { pl, sent, timers } = setup({}, ['a.js', 'b.js']);
+  pl.start();
+  pl.trial('b.js', {});
+  assert.equal(pl.endTrial(), true);
+  assert.equal(pl.endTrial(), false);
+  assert.equal(sent.at(-1).name, 'a.js');
+  assert.equal(timers.pending(), 1);
+  assert.throws(() => pl.trial('x.js', {}), /scena non trovata/);
+});
+
+test('setConfig: nuova playlist; parametri cambiati della voce in corso inviati subito', () => {
+  const { pl, sent } = setup({ items: [{ scene: 'a.js', params: { k: 1 } }, { scene: 'b.js' }] }, ['a.js', 'b.js']);
+  pl.start();
+  pl.setConfig(resolvePlaylist({ items: [{ scene: 'a.js', params: { k: 5 } }, { scene: 'b.js' }] }));
+  assert.deepEqual(sent.at(-1), { type: 'command', command: 'scene', name: 'a.js', params: { k: 5 } });
+  const before = sent.length;
+  pl.setConfig(resolvePlaylist({ items: [{ scene: 'a.js', params: { k: 5 } }, { scene: 'b.js', minutes: 9 }] }));
+  assert.equal(sent.length, before); // voce in corso uguale: niente da mandare
+  pl.setConfig(resolvePlaylist({ items: [{ scene: 'b.js' }] }));
+  assert.equal(sent.at(-1).name, 'b.js');
+});
+
+test('stop cancella anche la prova', () => {
+  const { pl, timers } = setup({}, ['a.js']);
+  pl.start();
+  pl.trial('a.js', {});
+  pl.stop();
+  assert.equal(timers.pending(), 0);
+  assert.equal(pl.status().trial, null);
 });
