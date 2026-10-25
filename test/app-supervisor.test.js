@@ -54,12 +54,25 @@ test('supervisore acceso: Chrome sulla pagina del renderer, heartbeat ricevuti, 
   try {
     const { port } = await app.start();
     const args = launched[0];
-    assert.equal(args.at(-1), `http://127.0.0.1:${port}/renderer/`);
+    const target = new URL(args.at(-1));
+    assert.equal(`${target.origin}${target.pathname}`, `http://127.0.0.1:${port}/renderer/`);
+    const token = target.searchParams.get('token');
+    assert.match(token, /^[0-9a-f]{32}$/);
     assert.ok(args.includes('--remote-debugging-port=9555'));
     assert.equal(args.includes('--kiosk'), false);
     assert.ok(args.includes(`--user-data-dir=${join(root, 'data', 'chrome-profile')}`));
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
+    // Senza il codice giusto il server non lo considera il renderer: heartbeat ignorati.
+    const intruder = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer&token=sbagliato`);
+    await new Promise((r) => intruder.once('message', r));
+    intruder.send(JSON.stringify({ type: 'heartbeat', fps: 60, scene: 'barre.js', frameErrors: { count: 0 } }));
+    await new Promise((r) => setTimeout(r, 100));
+    const before = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
+    assert.equal(before.supervisor.lastHealthy, null);
+    assert.equal(before.renderers, 0);
+    intruder.close();
+
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer&token=${token}`);
     await new Promise((r) => ws.once('message', r));
     ws.send(JSON.stringify({ type: 'heartbeat', fps: 60, scene: 'barre.js', frameErrors: { count: 0 } }));
     const status = await until(async () => {

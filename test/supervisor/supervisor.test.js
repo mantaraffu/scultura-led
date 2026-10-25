@@ -91,7 +91,7 @@ test('avvio: chiude Chrome orfani, segna uscita regolare, avvia con flag e indir
     assert.equal(binary, CHROME);
     assert.ok(args.includes('--kiosk'));
     assert.ok(args.includes('--remote-debugging-port=9555'));
-    assert.equal(args.at(-1), 'http://127.0.0.1:8080/renderer/');
+    assert.match(args.at(-1), /^http:\/\/127\.0\.0\.1:8080\/renderer\/\?token=[0-9a-f]{32}$/);
     const s = h.sup.status();
     assert.equal(s.enabled, true);
     assert.equal(s.running, true);
@@ -358,4 +358,23 @@ test('file di stato rotto o lastReboot non numerico: nessun errore, lastReboot n
       rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+test('ogni avvio di Chrome ha un codice nuovo nell\'indirizzo; token() è quello in vigore', async () => {
+  const h = setup();
+  try {
+    assert.equal(h.sup.token(), null);
+    await h.sup.start();
+    const first = new URL(h.children[0].args.at(-1));
+    assert.equal(`${first.origin}${first.pathname}`, 'http://127.0.0.1:8080/renderer/');
+    assert.match(first.searchParams.get('token'), /^[0-9a-f]{32}$/);
+    assert.equal(h.sup.token(), first.searchParams.get('token'));
+    await h.crash(NOON + 60 * S);
+    const second = new URL(h.children[1].args.at(-1)).searchParams.get('token');
+    assert.notEqual(second, first.searchParams.get('token'));
+    assert.equal(h.sup.token(), second);
+  } finally {
+    await h.done();
+  }
+  assert.equal(h.sup.token(), null);
 });

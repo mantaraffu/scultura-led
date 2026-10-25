@@ -5,6 +5,7 @@ import { createEngine, FALLBACK } from './engine.js';
 import { buildCatalog } from './catalog.js';
 
 const query = new URLSearchParams(location.search);
+const token = query.get('token'); // codice dato dal supervisore a questo Chrome
 const data = createData();
 const thumb = Object.assign(document.createElement('canvas'), { width: 128, height: 224 });
 let engine = null;
@@ -24,7 +25,8 @@ function sendCatalog() {
 }
 
 function connect() {
-  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=renderer`);
+  const auth = token ? `&token=${encodeURIComponent(token)}` : '';
+  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=renderer${auth}`);
   socket.onopen = () => { retryMs = 1000; sendCatalog(); };
   socket.onmessage = (ev) => {
     let msg;

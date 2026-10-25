@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -42,6 +43,13 @@ function readLastReboot(file) {
 
 const iso = (ms) => (ms === null ? null : new Date(ms).toISOString());
 
+// Indirizzo del renderer con il codice dell'avvio: il server accetta heartbeat e comandi solo da quel Chrome.
+function withToken(url, token) {
+  const u = new URL(url);
+  u.searchParams.set('token', token);
+  return u.toString();
+}
+
 // Avvia Chrome sulla pagina del renderer, lo sorveglia con il watchdog ed esegue le sue decisioni.
 export function createSupervisor({
   url, profileDir, stateFile, debugPort = 9222, kiosk = true, binary = CHROME, reboot = true,
@@ -60,6 +68,7 @@ export function createSupervisor({
   let crashWait = null; // timer dell'attesa prima di riavviare Chrome dopo un crash
   let lastAction = null;
   let nightlyDone = null; // giorno dell'ultimo riavvio notturno
+  let token = null; // codice dell'ultimo Chrome avviato
 
   function note(action, reason) {
     lastAction = { action, reason, at: new Date(now()).toISOString() };
@@ -69,7 +78,8 @@ export function createSupervisor({
     await killOrphans(profileDir);
     if (stopped) return; // fermato durante l'attesa: niente Chrome
     cleanExit(profileDir);
-    const c = launch({ binary, args: chromeArgs({ url, profileDir, debugPort, kiosk }) });
+    token = randomBytes(16).toString('hex');
+    const c = launch({ binary, args: chromeArgs({ url: withToken(url, token), profileDir, debugPort, kiosk }) });
     child = c;
     c.on('error', (err) => {
       // Es. binario mancante: arriva 'error' senza 'exit'.
@@ -183,6 +193,7 @@ export function createSupervisor({
     },
     async stop() {
       stopped = true;
+      token = null;
       clearInterval(timer);
       timer = null;
       if (crashWait !== null) {
@@ -194,6 +205,7 @@ export function createSupervisor({
       child = null;
       await close(old);
     },
+    token: () => token,
     beat(msg) {
       watchdog.beat(msg, now());
     },

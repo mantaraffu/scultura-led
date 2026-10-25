@@ -228,12 +228,21 @@ export function createApp({
     });
   });
 
+  // Con il supervisore acceso vale solo il Chrome avviato da lui (codice nell'indirizzo);
+  // a supervisore spento (sviluppo) basta il renderer locale.
+  function rendererAllowed(req) {
+    if (!isRendererRequest(req)) return false;
+    if (!supervisorConfig.value.enabled) return true;
+    const token = new URL(req.url ?? '/', 'http://localhost').searchParams.get('token');
+    return token !== null && token === supervisor?.token();
+  }
+
   const hub = createHub({
     server,
     log,
     onHeartbeat,
     onCatalog: (scenes) => { catalog = sanitizeCatalog(scenes); },
-    isRenderer: isRendererRequest,
+    isRenderer: rendererAllowed,
     getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), scene: playlist.current(), readings: store.rows() }),
   });
 
