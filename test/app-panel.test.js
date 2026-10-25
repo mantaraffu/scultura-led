@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canReadInternals, isRendererRequest } from '../server/app.js';
+import { createFakeVx400 } from '../server/vx400/fake.js';
 import { withPanelApp, SCENE, until } from './helpers/panel-app.js';
 
 test('pannello nel server: stato completo solo con la sessione', async () => {
@@ -107,6 +108,67 @@ test('pattern di test: app al renderer; VX400 non configurato 400; valori sbagli
     assert.equal((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'app', pattern: 'boh' } })).status, 400);
     assert.match((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'vx400', pattern: 1 } })).json.error, /VX400 non configurato/);
     assert.equal((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'luna', pattern: 1 } })).status, 400);
+    r.ws.close();
+  });
+});
+
+test('pattern del VX400 col finto: valori, opera spenta, ritorno alla modalità voluta', async () => {
+  const fake = createFakeVx400();
+  const vxPort = await fake.listen();
+  try {
+    const vx400Options = { retryMs: 30, maxRetryMs: 100, pingMs: 200, timeoutMs: 200 };
+    await withPanelApp({ vx400: { enabled: true, host: '127.0.0.1', port: vxPort }, vx400Options }, async ({ call, login }) => {
+      const cookie = await login();
+      await until(async () => (await call('GET', '/api/status')).json.vx400.connected);
+      const post = (pattern) => call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'vx400', pattern } });
+      assert.equal((await call('GET', '/api/panel/state', { cookie })).json.patterns.vx400, true);
+      assert.equal((await post(3)).status, 200);
+      assert.equal(fake.state.testPattern, 3);
+      assert.equal((await post('5')).status, 400);
+      assert.equal((await post(300)).status, 400);
+      assert.equal((await post(null)).status, 200);
+      assert.equal(fake.state.mode, 'normal');
+      assert.equal(fake.state.testPattern, null);
+      await call('POST', '/api/panel/opera/off', { cookie, body: {} });
+      const refused = await post(3);
+      assert.equal(refused.status, 400);
+      assert.match(refused.json.error, /opera spenta/);
+      assert.equal((await post(null)).status, 200);
+      assert.equal(fake.state.mode, 'blackout');
+    });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('opera spenta a mano: prova e pattern app non la riaccendono', async () => {
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE } }, async ({ call, login, renderer }) => {
+    const r = await renderer();
+    const cookie = await login();
+    await call('POST', '/api/panel/opera/off', { cookie, body: {} });
+    assert.equal((await call('POST', '/api/panel/trial', { cookie, body: { scene: 'b.js', params: {} } })).status, 200);
+    assert.equal((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'app', pattern: 'columns' } })).status, 200);
+    await until(() => r.commands().some((m) => m.command === 'testPattern' && m.name === 'columns'));
+    assert.equal((await call('GET', '/api/status')).json.display.blackout, true);
+    r.ws.close();
+  });
+});
+
+test('tipi sbagliati: 400; parametri della prova ripuliti', async () => {
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE_PARAMS, 'c.js': SCENE } }, async ({ call, login, renderer }) => {
+    const r = await renderer();
+    r.ws.send(JSON.stringify({ type: 'catalog', scenes: [{ file: 'b.js', name: 'B', params: { s: { min: 0, max: 1, default: 0.5 } } }] }));
+    const cookie = await login();
+    await until(async () => (await call('GET', '/api/panel/state', { cookie })).json.scenes.some((s) => s.name === 'B'));
+    const post = (path, body) => call('POST', path, { cookie, body });
+    assert.equal((await post('/api/panel/brightness', { value: '0.4' })).status, 400);
+    assert.equal((await post('/api/panel/scene/show', { scene: 5 })).status, 400);
+    assert.equal((await post('/api/panel/scene/show', { scene: {} })).status, 400);
+    assert.equal((await post('/api/panel/test-pattern', { source: 'app', pattern: ['columns'] })).status, 400);
+    assert.equal((await post('/api/panel/trial', { scene: 'b.js', params: [1, 2] })).status, 200);
+    await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'b.js' && m.params.s === 0.5));
+    assert.equal((await post('/api/panel/trial', { scene: 'c.js', params: [1, 2] })).status, 200);
+    await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'c.js' && Object.keys(m.params).length === 0));
     r.ws.close();
   });
 });

@@ -360,7 +360,7 @@ export function createApp({
     },
     async testPattern({ source, pattern }) {
       if (source === 'app') {
-        if (pattern !== null && !Object.hasOwn(patterns, pattern)) {
+        if (pattern !== null && !(typeof pattern === 'string' && Object.hasOwn(patterns, pattern))) {
           throw new HttpError(400, `pattern sconosciuto (${Object.keys(patterns).join(', ')})`);
         }
         hub.command({ type: 'command', command: 'testPattern', name: pattern });
@@ -368,8 +368,12 @@ export function createApp({
       }
       if (source === 'vx400') {
         if (!vx400) throw new HttpError(400, 'VX400 non configurato');
+        const dark = display.desired().blackout;
+        if (dark && pattern !== null) {
+          throw new HttpError(400, 'opera spenta: riaccendila prima di provare i pattern del VX400');
+        }
         // null: si torna alla modalità voluta (normale o spenta).
-        if (pattern === null) return { ok: true, applied: await vx400.setMode(display.desired().blackout ? 'blackout' : 'normal') };
+        if (pattern === null) return { ok: true, applied: await vx400.setMode(dark ? 'blackout' : 'normal') };
         if (!Number.isInteger(pattern) || pattern < 0 || pattern > 255) {
           throw new HttpError(400, 'pattern del VX400: intero da 0 a 255, oppure null');
         }

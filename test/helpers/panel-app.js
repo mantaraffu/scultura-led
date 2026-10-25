@@ -51,7 +51,7 @@ export function call(port, method, path, { body, cookie, origin = `http://127.0.
 
 export const SCENE = "export default { name: 'Prova', draw() {} };\n";
 
-export async function withPanelApp({ scenes = {}, playlist, schedule, panel, admin = true, ...options } = {}, fn) {
+export async function withPanelApp({ scenes = {}, playlist, schedule, panel, vx400, admin = true, ...options } = {}, fn) {
   const root = mkdtempSync(join(tmpdir(), 'app-panel-'));
   const configDir = join(root, 'config');
   const scenesDir = join(root, 'scenes');
@@ -61,6 +61,7 @@ export async function withPanelApp({ scenes = {}, playlist, schedule, panel, adm
   writeFileSync(join(configDir, 'sources.json'), JSON.stringify({ sources: [] }));
   if (playlist) writeFileSync(join(configDir, 'playlist.json'), JSON.stringify(playlist));
   if (schedule) writeFileSync(join(configDir, 'schedule.json'), JSON.stringify(schedule));
+  if (vx400) writeFileSync(join(configDir, 'vx400.json'), JSON.stringify(vx400));
   if (panel) writeFileSync(join(configDir, 'panel.json'), JSON.stringify(panel));
   if (admin) await writeAdmin(join(configDir, 'admin.json'), PASSWORD);
   for (const [name, code] of Object.entries(scenes)) writeFileSync(join(scenesDir, name), code);
