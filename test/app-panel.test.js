@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canReadInternals, isRendererRequest } from '../server/app.js';
-import { withPanelApp, SCENE } from './helpers/panel-app.js';
+import { withPanelApp, SCENE, until } from './helpers/panel-app.js';
 
 test('pannello nel server: stato completo solo con la sessione', async () => {
   await withPanelApp({ scenes: { 'a.js': SCENE } }, async ({ call, login }) => {
@@ -38,4 +38,75 @@ test('dietro un proxy (intestazioni inoltrate) non vale la fiducia locale', () =
   assert.equal(canReadInternals(req({ 'x-forwarded-for': '203.0.113.9', cookie: 'scultura_session=buona' }), sessions), true);
   assert.equal(isRendererRequest({ ...req({ forwarded: 'for=1.2.3.4' }), url: '/ws?role=renderer' }), false);
   assert.equal(isRendererRequest({ ...req({ host: 'x' }), url: '/ws?role=renderer' }), true);
+});
+
+const SCENE_PARAMS = "export default { name: 'B', params: { s: { min: 0, max: 1, default: 0.5 } }, draw() {} };\n";
+
+test('spegni e riaccendi; luminosità a mano e ritorno agli orari; valori sbagliati 400', async () => {
+  await withPanelApp({}, async ({ call, login }) => {
+    const cookie = await login();
+    const off = await call('POST', '/api/panel/opera/off', { cookie, body: {} });
+    assert.equal(off.status, 200);
+    assert.equal(off.json.opera.on, false);
+    assert.equal(off.json.opera.origin, 'manual-off');
+    assert.equal((await call('GET', '/api/status')).json.display.blackout, true);
+    assert.equal((await call('POST', '/api/panel/opera/on', { cookie, body: {} })).json.opera.on, true);
+    const b = await call('POST', '/api/panel/brightness', { cookie, body: { value: 0.4 } });
+    assert.deepEqual([b.json.opera.origin, b.json.opera.brightness], ['manual-brightness', 0.4]);
+    assert.equal((await call('POST', '/api/panel/brightness', { cookie, body: { value: null } })).json.opera.origin, 'program');
+    for (const value of [2, -1, 'tanta', undefined]) {
+      assert.equal((await call('POST', '/api/panel/brightness', { cookie, body: { value } })).status, 400, String(value));
+    }
+  });
+});
+
+test('prossima scena e scegli: comandi al renderer; scena inesistente 400', async () => {
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE, 'c.js': SCENE } }, async ({ call, login, renderer }) => {
+    const r = await renderer();
+    const cookie = await login();
+    await call('POST', '/api/panel/scene/next', { cookie, body: {} });
+    await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'b.js'));
+    const show = await call('POST', '/api/panel/scene/show', { cookie, body: { scene: 'c.js' } });
+    assert.equal(show.json.playlist.shown, true);
+    await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'c.js'));
+    const bad = await call('POST', '/api/panel/scene/show', { cookie, body: { scene: 'x.js' } });
+    assert.deepEqual([bad.status, bad.json.error], [400, 'scena non trovata: x.js']);
+    r.ws.close();
+  });
+});
+
+test('prova dal vivo: parametri validati sul catalogo, aggiornati dal vivo, fine prova', async () => {
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE_PARAMS } }, async ({ call, login, renderer }) => {
+    const r = await renderer();
+    r.ws.send(JSON.stringify({ type: 'catalog', scenes: [{ file: 'b.js', name: 'B', params: { s: { min: 0, max: 1, default: 0.5 } } }] }));
+    const cookie = await login();
+    await until(async () => (await call('GET', '/api/panel/state', { cookie })).json.scenes[1].name === 'B');
+    await call('POST', '/api/panel/trial', { cookie, body: { scene: 'b.js', params: { s: 5, x: 1 } } });
+    await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'b.js' && m.params.s === 1 && !('x' in m.params)));
+    const again = await call('POST', '/api/panel/trial', { cookie, body: { scene: 'b.js', params: { s: 0.2 } } });
+    assert.equal(again.json.playlist.trial.scene, 'b.js');
+    await until(() => r.commands().some((m) => m.command === 'params' && m.params.s === 0.2));
+    await call('POST', '/api/panel/trial/end', { cookie, body: {} });
+    await until(() => r.commands().at(-1).command === 'scene' && r.commands().at(-1).name === 'a.js');
+    assert.equal((await call('GET', '/api/panel/state', { cookie })).json.playlist.status.trial, null);
+    r.ws.close();
+  });
+});
+
+test('pattern di test: app al renderer; VX400 non configurato 400; valori sbagliati 400', async () => {
+  await withPanelApp({}, async ({ call, login, renderer }) => {
+    const r = await renderer();
+    const cookie = await login();
+    const { json: state } = await call('GET', '/api/panel/state', { cookie });
+    assert.ok(state.patterns.app.includes('columns'));
+    assert.equal(state.patterns.vx400, false);
+    assert.equal((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'app', pattern: 'columns' } })).status, 200);
+    await until(() => r.commands().some((m) => m.command === 'testPattern' && m.name === 'columns'));
+    await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'app', pattern: null } });
+    await until(() => r.commands().some((m) => m.command === 'testPattern' && m.name === null));
+    assert.equal((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'app', pattern: 'boh' } })).status, 400);
+    assert.match((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'vx400', pattern: 1 } })).json.error, /VX400 non configurato/);
+    assert.equal((await call('POST', '/api/panel/test-pattern', { cookie, body: { source: 'luna', pattern: 1 } })).status, 400);
+    r.ws.close();
+  });
 });

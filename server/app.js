@@ -16,7 +16,9 @@ import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
 import { watchScenes } from './scenes-watch.js';
 import { sanitizeCatalog } from './catalog.js';
 import { createSupervisor, resolveSupervisorConfig } from './supervisor/supervisor.js';
-import { readBody } from './http.js';
+import { HttpError, readBody } from './http.js';
+import { resolveParams } from '../shared/params.js';
+import { patterns } from '../renderer/testpatterns.js';
 import { createSessions, createLimiter } from './panel/auth.js';
 import { createPanelRoutes, resolvePanelConfig, sessionToken } from './panel/routes.js';
 
@@ -300,10 +302,82 @@ export function createApp({
       supervisor: supervisor ? supervisor.status() : { enabled: false, error: supervisorConfig.error },
       sources: statuses(),
       events: typeof log.events === 'function' ? log.events() : [],
+      patterns: { app: Object.keys(patterns), vx400: vx400 !== null },
     };
   }
 
-  const actions = {}; // azioni del pannello (task successivi)
+  let trialOwner = null; // sessione del pannello che ha avviato la prova dal vivo
+
+  // Parametri validati sulla dichiarazione della scena, se il renderer l'ha mandata.
+  function cleanParams(scene, params) {
+    const entry = catalog.find((s) => s.file === scene);
+    if (entry) return resolveParams(entry.params, params);
+    return typeof params === 'object' && params !== null && !Array.isArray(params) ? params : {};
+  }
+
+  // Errore di dati (es. scena inesistente) → 400 con il messaggio.
+  function asBadRequest(fn) {
+    try {
+      return fn();
+    } catch (err) {
+      throw new HttpError(400, err.message);
+    }
+  }
+
+  const actions = {
+    async operaOff() {
+      const r = await opera.setOff(true);
+      return { ok: true, applied: r.applied, opera: opera.status() };
+    },
+    async operaOn() {
+      const r = await opera.setOff(false);
+      return { ok: true, applied: r.applied, opera: opera.status() };
+    },
+    async brightness(value) {
+      if (value !== null && !(Number.isFinite(value) && value >= 0 && value <= 1)) {
+        throw new HttpError(400, 'luminosità: numero da 0 a 1, oppure null per tornare agli orari');
+      }
+      const r = await opera.setBrightness(value);
+      return { ok: true, applied: r.applied, opera: opera.status() };
+    },
+    sceneNext() {
+      playlist.next();
+      return { ok: true, playlist: playlist.status() };
+    },
+    sceneShow(scene) {
+      asBadRequest(() => playlist.show(scene));
+      return { ok: true, playlist: playlist.status() };
+    },
+    trial(scene, params, key) {
+      asBadRequest(() => playlist.trial(scene, cleanParams(scene, params)));
+      trialOwner = key;
+      return { ok: true, playlist: playlist.status() };
+    },
+    trialEnd() {
+      playlist.endTrial();
+      trialOwner = null;
+      return { ok: true, playlist: playlist.status() };
+    },
+    async testPattern({ source, pattern }) {
+      if (source === 'app') {
+        if (pattern !== null && !Object.hasOwn(patterns, pattern)) {
+          throw new HttpError(400, `pattern sconosciuto (${Object.keys(patterns).join(', ')})`);
+        }
+        hub.command({ type: 'command', command: 'testPattern', name: pattern });
+        return { ok: true };
+      }
+      if (source === 'vx400') {
+        if (!vx400) throw new HttpError(400, 'VX400 non configurato');
+        // null: si torna alla modalità voluta (normale o spenta).
+        if (pattern === null) return { ok: true, applied: await vx400.setMode(display.desired().blackout ? 'blackout' : 'normal') };
+        if (!Number.isInteger(pattern) || pattern < 0 || pattern > 255) {
+          throw new HttpError(400, 'pattern del VX400: intero da 0 a 255, oppure null');
+        }
+        return { ok: true, applied: await vx400.testPattern(pattern) };
+      }
+      throw new HttpError(400, 'source: "app" o "vx400"');
+    },
+  };
   const panel = createPanelRoutes({
     adminFile: resolvePath(configDir, adminFile),
     sessions,
