@@ -11,6 +11,7 @@
     "dev:soak": "SCULTURA_SOURCES=sources.dev.json SCULTURA_VX400=vx400.dev.json SCULTURA_SUPERVISOR=supervisor.soak.json SCULTURA_DATA=data/dev SCULTURA_LOGS=logs/dev PORT=8099 node server/main.js",
     "cmd": "node server/tools/cmd.js",
     "cmd:dev": "PORT=8099 node server/tools/cmd.js",
+    "password": "node server/tools/password.js",
     "vx400:fake": "node server/tools/vx400-fake.js",
     "vx400:check": "node server/tools/vx400-check.js",
     "soak": "node server/tools/soak.js",
