@@ -100,10 +100,22 @@ test('snapshot con il layout; layout.json non valido → predefinito e errore ne
   });
 });
 
-test('/api/scenes elenca i .js in ordine, senza bozze né file nascosti', async () => {
+test('/api/scenes elenca i .js in ordine, senza bozze né file nascosti; catalogo dal renderer', async () => {
   await withApp({ scenes: ['b.js', 'a.js', '_bozza.js', '.x.js', 'note.txt'] }, async (port) => {
-    const body = await (await fetch(`http://127.0.0.1:${port}/api/scenes`)).json();
-    assert.deepEqual(body, { scenes: ['a.js', 'b.js'] });
+    const get = async () => (await fetch(`http://127.0.0.1:${port}/api/scenes`)).json();
+    let body = await get();
+    assert.deepEqual(body.scenes, ['a.js', 'b.js']);
+    assert.deepEqual(body.catalog.map((s) => [s.file, s.name]), [['a.js', 'a.js'], ['b.js', 'b.js']]);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
+    await nextMessage(ws);
+    ws.send(JSON.stringify({ type: 'catalog', scenes: [{ file: 'a.js', name: 'Alfa', params: { v: { min: 0, max: 1, default: 0 } } }] }));
+    body = await until(async () => {
+      const b = await get();
+      return b.catalog[0].name === 'Alfa' ? b : null;
+    });
+    assert.equal(body.catalog[0].params.v.type, 'number');
+    assert.equal(body.catalog[1].name, 'b.js');
+    ws.close();
   });
 });
 

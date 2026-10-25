@@ -2,6 +2,7 @@
 import { resolveLayout, STRIP_W, HEIGHT } from '../shared/layout.js';
 import { createData } from './data.js';
 import { createEngine, FALLBACK } from './engine.js';
+import { buildCatalog } from './catalog.js';
 
 const query = new URLSearchParams(location.search);
 const data = createData();
@@ -15,10 +16,16 @@ let layoutKey = null;
 let retryMs = 1000;
 let beats = 0;
 let lastFrameLog = -Infinity;
+let catalog = null; // scene caricate, da mandare al server (nome, autore, parametri)
+const load = (file) => import(`/scenes/${encodeURIComponent(file)}?v=${Date.now()}`);
+
+function sendCatalog() {
+  if (catalog && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'catalog', scenes: catalog }));
+}
 
 function connect() {
   socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=renderer`);
-  socket.onopen = () => { retryMs = 1000; };
+  socket.onopen = () => { retryMs = 1000; sendCatalog(); };
   socket.onmessage = (ev) => {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
@@ -73,7 +80,7 @@ function start(layout) {
         p,
         layout,
         data,
-        load: (file) => import(`/scenes/${encodeURIComponent(file)}?v=${Date.now()}`),
+        load,
         onReload: () => location.reload(),
       });
       applyDisplay();
@@ -82,6 +89,10 @@ function start(layout) {
         .then((res) => res.json())
         .then(({ scenes }) => {
           engine.setScenes(scenes);
+          buildCatalog(scenes, load).then((c) => {
+            catalog = c;
+            sendCatalog();
+          });
           const wanted = query.get('scene');
           if (wanted) engine.show(wanted);
           else if (initialScene) engine.show(initialScene.name, initialScene.params ?? {});

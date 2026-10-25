@@ -14,6 +14,7 @@ import { createManualState } from './manual.js';
 import { createOpera } from './opera.js';
 import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
 import { watchScenes } from './scenes-watch.js';
+import { sanitizeCatalog } from './catalog.js';
 import { createSupervisor, resolveSupervisorConfig } from './supervisor/supervisor.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
@@ -114,6 +115,7 @@ export function createApp({
 
   let renderer = null;
   let thumbnail = null;
+  let catalog = []; // scene come le ha caricate il renderer (nome, autore, parametri)
 
   function onHeartbeat(msg) {
     renderer = {
@@ -146,6 +148,12 @@ export function createApp({
     }
   }
 
+  // Una voce per ogni file di scenes/: dal catalogo del renderer se c'è, altrimenti il solo nome del file.
+  function sceneCatalog() {
+    const known = new Map(catalog.map((s) => [s.file, s]));
+    return listScenes().map((file) => known.get(file) ?? { file, name: file, author: null, space: 'strip', params: {}, error: null });
+  }
+
   async function handle(req, res) {
     const send = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -167,7 +175,7 @@ export function createApp({
         events: typeof log.events === 'function' ? log.events() : [],
       });
     }
-    if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
+    if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes(), catalog: sceneCatalog() });
     if (req.method === 'GET' && pathname === '/api/thumbnail') {
       if (!thumbnail) return send(404, { error: 'nessuna miniatura' });
       res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' });
@@ -224,6 +232,7 @@ export function createApp({
     server,
     log,
     onHeartbeat,
+    onCatalog: (scenes) => { catalog = sanitizeCatalog(scenes); },
     isRenderer: isRendererRequest,
     getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), scene: playlist.current(), readings: store.rows() }),
   });

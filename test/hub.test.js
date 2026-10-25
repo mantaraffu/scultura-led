@@ -115,3 +115,24 @@ test('isRenderer che lancia: client normale, avviso nel log', async () => {
     await h.stop();
   }
 });
+
+test('catalogo delle scene: accettato solo dal renderer', async () => {
+  const got = [];
+  let renderer = true;
+  const h = await setup({ getSnapshot: () => ({}), isRenderer: () => renderer, onCatalog: (scenes) => got.push(scenes) });
+  try {
+    const r = new WebSocket(h.url);
+    await nextMessage(r);
+    r.send(JSON.stringify({ type: 'catalog', scenes: [{ file: 'a.js' }] }));
+    renderer = false;
+    const other = new WebSocket(h.url);
+    await nextMessage(other);
+    other.send(JSON.stringify({ type: 'catalog', scenes: [{ file: 'b.js' }] }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(got, [[{ file: 'a.js' }]]);
+    r.close();
+    other.close();
+  } finally {
+    await h.stop();
+  }
+});

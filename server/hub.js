@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 
 export function createHub({
-  server, path = '/ws', getSnapshot, onHeartbeat = () => {}, isRenderer = () => false, log = { warn() {} },
+  server, path = '/ws', getSnapshot, onHeartbeat = () => {}, onCatalog = () => {}, isRenderer = () => false, log = { warn() {} },
 }) {
   const wss = new WebSocketServer({ server, path, maxPayload: 2 * 1024 * 1024 });
   // Il WebSocketServer ripete gli errori del server HTTP (es. porta occupata): senza listener il processo cadrebbe.
@@ -33,8 +33,12 @@ export function createHub({
       if (!renderer) return;
       let msg;
       try { msg = JSON.parse(buf); } catch { return; }
-      if (msg?.type !== 'heartbeat') return;
-      try { onHeartbeat(msg); } catch (err) { log.warn(`Heartbeat non gestito: ${err.message}`); }
+      try {
+        if (msg?.type === 'heartbeat') onHeartbeat(msg);
+        else if (msg?.type === 'catalog') onCatalog(msg.scenes);
+      } catch (err) {
+        log.warn(`Messaggio del renderer non gestito: ${err.message}`);
+      }
     });
   });
 
