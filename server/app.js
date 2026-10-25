@@ -16,7 +16,7 @@ import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
 import { watchScenes } from './scenes-watch.js';
 import { sanitizeCatalog } from './catalog.js';
 import { createSupervisor, resolveSupervisorConfig } from './supervisor/supervisor.js';
-import { HttpError, readBody } from './http.js';
+import { HttpError, readBody, sendJson } from './http.js';
 import { writeJsonAtomic } from './files.js';
 import { resolveParams } from '../shared/params.js';
 import { patterns } from '../renderer/testpatterns.js';
@@ -185,10 +185,7 @@ export function createApp({
   }
 
   async function handle(req, res) {
-    const send = (status, body) => {
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify(body));
-    };
+    const send = (status, body) => sendJson(res, status, body);
     const { pathname } = new URL(req.url, 'http://localhost');
     if (await panel.handle(req, res, pathname)) return;
     if (req.method === 'GET' && INTERNAL.has(pathname) && !canReadInternals(req, sessions)) return send(401, { error: 'accesso richiesto' });
@@ -254,7 +251,12 @@ export function createApp({
 
   const server = createServer((req, res) => {
     handle(req, res).catch((err) => {
-      log.warn(`Richiesta ${req.url}: ${err.message}`);
+      // Solo il percorso: i parametri (es. il codice del renderer) non devono finire negli eventi del pannello.
+      let path = '?';
+      try {
+        path = new URL(req.url, 'http://localhost').pathname;
+      } catch { /* indirizzo illeggibile */ }
+      log.warn(`Richiesta ${req.method} ${path}: ${err.message}`);
       if (!res.headersSent) res.writeHead(500);
       res.end();
     });

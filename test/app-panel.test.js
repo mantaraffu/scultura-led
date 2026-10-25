@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canReadInternals, canReadSocket, isRendererRequest } from '../server/app.js';
@@ -386,5 +387,37 @@ test('salvataggi senza il contenuto essenziale: 400 e niente scritto', async () 
     // Formato vecchio con bands: ancora accettato.
     const legacy = await call('PUT', '/api/panel/schedule', { cookie, body: { timezone: 'UTC', bands: [{ from: '00:00', brightness: 0.4 }] } });
     assert.equal(legacy.status, 200);
+  });
+});
+
+test('errore di una richiesta: nel log solo il percorso, mai i parametri (es. il codice del renderer)', async () => {
+  const warnings = [];
+  const log = { info() {}, warn: (m) => warnings.push(m), error() {}, events: () => { throw new Error('rotto'); } };
+  await withPanelApp({ log }, async ({ port }) => {
+    const res = await callPort(port, 'GET', '/api/status?role=renderer&token=SEGRETO123', { origin: null });
+    assert.equal(res.status, 500);
+    const line = warnings.find((w) => /rotto/.test(w));
+    assert.match(line, /\/api\/status/);
+    assert.doesNotMatch(warnings.join('\n'), /SEGRETO123|token=/);
+  });
+});
+
+test('risposte JSON del server: cache-control no-store (anche il 401 delle letture interne)', async () => {
+  await withPanelApp({}, async ({ port }) => {
+    const denied = await new Promise((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path: '/api/status', headers: { 'x-forwarded-for': '203.0.113.9' } }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(denied.statusCode, 401);
+    assert.equal(denied.headers['cache-control'], 'no-store');
+    for (const path of ['/api/status', '/api/data', '/api/scenes', '/non-esiste']) {
+      const res = await callPort(port, 'GET', path, { origin: null });
+      assert.equal(res.headers['cache-control'], 'no-store', path);
+      assert.match(res.headers['content-type'], /application\/json/, path);
+    }
   });
 });

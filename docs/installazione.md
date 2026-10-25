@@ -35,6 +35,7 @@ Nella cartella `config/`:
   Sono solo i valori di partenza: playlist e orari modificati dal pannello stanno in `data/` (`data/playlist.json`, `data/schedule.json`), valgono al posto di questi e sopravvivono agli aggiornamenti.
 - Password del pannello: `npm run password` (la chiede due volte, almeno 10 caratteri). Finisce in `config/admin.json`, fuori dal repository. Se la dimentichi, rilancia lo stesso comando.
 - `panel.json` (facoltativo): `{ "secureCookies": true }` solo quando il pannello sarà raggiungibile in HTTPS da fuori.
+- Pannello raggiungibile da fuori: il tunnel deve aggiungere `X-Forwarded-For` o `CF-Connecting-IP` (es. Cloudflare Tunnel), altrimenti le richieste da internet sembrano arrivare da questo computer. Prova obbligatoria: attraverso il tunnel `/api/status` deve rispondere 401. Tunnel che non aggiungono queste intestazioni (es. `ssh -R`) non vanno usati.
 
 Prova a mano, come utente `scultura`: `npm run vx400:check` (controller raggiungibile), poi `npm start` e Ctrl+C.
 
