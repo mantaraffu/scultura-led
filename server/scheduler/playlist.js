@@ -163,9 +163,11 @@ export function createPlaylist({
     },
     endTrial,
     // Nuova playlist salvata: la voce in corso resta se c'è ancora; con parametri nuovi si rimanda.
+    // Una scena scelta a mano e ancora disponibile non si interrompe.
     setConfig(next) {
       cfg = next;
       if (!running || trial) return;
+      if (current?.shown && available().includes(current.scene)) return;
       const list = entries();
       if (list.length === 0) {
         idle();

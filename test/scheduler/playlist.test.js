@@ -268,3 +268,28 @@ test('stop cancella anche la prova', () => {
   assert.equal(timers.pending(), 0);
   assert.equal(pl.status().trial, null);
 });
+
+test('setConfig con una scena scelta a mano ancora disponibile: la scena resta, cambia solo la playlist', () => {
+  const { pl, sent, timers } = setup({ items: [{ scene: 'a.js', minutes: 1 }, { scene: 'b.js', minutes: 2 }, { scene: 'c.js', minutes: 3 }] }, ['a.js', 'b.js', 'c.js']);
+  pl.start();
+  pl.show('c.js');
+  const before = sent.length;
+  const armed = timers.last();
+  pl.setConfig(resolvePlaylist({ items: [{ scene: 'b.js', minutes: 4 }, { scene: 'a.js' }] }));
+  assert.equal(sent.length, before);
+  assert.equal(pl.status().scene, 'c.js');
+  assert.equal(pl.status().shown, true);
+  assert.equal(timers.last(), armed); // la sua durata non riparte
+  timers.fire();
+  assert.equal(sent.at(-1).name, 'a.js'); // poi si riprende con la nuova playlist
+});
+
+test('setConfig con una scena scelta a mano non più disponibile: si passa alla playlist', () => {
+  const { pl, sent, list } = setup({ items: [{ scene: 'a.js' }, { scene: 'b.js' }] }, ['a.js', 'b.js', 'c.js']);
+  pl.start();
+  pl.show('c.js');
+  list.scenes = ['a.js', 'b.js'];
+  pl.setConfig(resolvePlaylist({ items: [{ scene: 'b.js' }] }));
+  assert.equal(sent.at(-1).name, 'b.js');
+  assert.equal(pl.status().shown, false);
+});

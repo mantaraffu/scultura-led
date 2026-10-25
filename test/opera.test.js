@@ -156,3 +156,27 @@ test('start controlla ogni tickMs; stop ferma', async () => {
     s.done();
   }
 });
+
+test('setSchedule: la luminosità a mano resta fino al prossimo cambio dei nuovi orari', async () => {
+  const s = setup();
+  try {
+    await s.opera.applyNow();
+    await s.opera.setBrightness(0.8); // fino alle 12:00 con gli orari vecchi
+    const since = s.manual.get().brightness.since;
+    await s.opera.setSchedule(resolveSchedule({
+      timezone: 'UTC', programs: { M: [{ from: '00:00', brightness: 1 }, { from: '18:00', brightness: 0.4 }] }, default: 'M',
+    }));
+    const st = s.opera.status();
+    assert.equal(st.origin, 'manual-brightness');
+    assert.equal(st.until, '2026-01-01T18:00:00.000Z');
+    assert.deepEqual(s.manual.get().brightness, { value: 0.8, since, until: '2026-01-01T18:00:00.000Z' });
+    s.t.v = T('12:30');
+    await s.opera.applyNow();
+    assert.equal(s.opera.status().brightness, 0.8);
+    await s.opera.setSchedule(resolveSchedule({ timezone: 'UTC', programs: { F: [{ from: '00:00', brightness: 0.5 }] }, default: 'F' }));
+    assert.equal(s.opera.status().until, '2026-01-02T00:00:00.000Z'); // prossimo cambio previsto: l'inizio del giorno dopo
+    assert.equal(s.opera.status().brightness, 0.8);
+  } finally {
+    s.done();
+  }
+});

@@ -84,3 +84,21 @@ test('file illeggibile o con valori sbagliati: si riparte senza stato manuale', 
     s.done();
   }
 });
+
+test('setUntil: nuova scadenza, valore e since restano; senza luminosità a mano non fa nulla', () => {
+  const s = setup();
+  try {
+    const m = s.make();
+    m.setUntil(T0 + HOUR);
+    assert.equal(m.get().brightness, null);
+    m.setBrightness(0.6, T0, T0 + HOUR);
+    s.t.v = T0 + 10;
+    m.setUntil(T0 + 3 * HOUR);
+    assert.deepEqual(m.get().brightness, { value: 0.6, since: iso(T0), until: iso(T0 + 3 * HOUR) });
+    assert.deepEqual(s.make().get().brightness, { value: 0.6, since: iso(T0), until: iso(T0 + 3 * HOUR) });
+    m.setUntil(null);
+    assert.equal(m.get().brightness.until, null);
+  } finally {
+    s.done();
+  }
+});

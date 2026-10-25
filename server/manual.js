@@ -43,6 +43,12 @@ export function createManualState({ file, now = () => Date.now(), log = { warn()
       state = { ...state, brightness: { value, since: iso(t), until: until === null ? null : iso(until) } };
       save();
     },
+    // Nuova scadenza della luminosità a mano (es. orari cambiati): valore e since restano.
+    setUntil(until) {
+      if (state.brightness === null) return;
+      state = { ...state, brightness: { ...state.brightness, until: until === null ? null : iso(until) } };
+      save();
+    },
     clearBrightness() {
       if (state.brightness === null) return;
       state = { ...state, brightness: null };

@@ -423,6 +423,8 @@ export function createApp({
       throw new HttpError(400, 'source: "app" o "vx400"');
     },
     savePlaylist(raw) {
+      // Il file di config/ può non avere items (tutte le scene); dal pannello arriva sempre la lista.
+      if (!Array.isArray(raw.items)) throw new HttpError(400, 'playlist: serve items (lista delle voci)');
       const config = asBadRequest(() => resolvePlaylist(raw));
       config.items = config.items.map((it) => ({ ...it, params: cleanParams(it.scene, it.params) }));
       writeJsonAtomic(savedPath('playlist.json'), config);
@@ -432,6 +434,7 @@ export function createApp({
       return { ok: true, playlist: config };
     },
     async saveSchedule(raw) {
+      if (raw.programs === undefined && raw.bands === undefined) throw new HttpError(400, 'orari: serve programs');
       const parsed = asBadRequest(() => resolveSchedule(raw));
       const next = pruneDates(parsed, localParts(now(), parsed.timezone).date);
       writeJsonAtomic(savedPath('schedule.json'), next);

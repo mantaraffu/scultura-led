@@ -94,8 +94,11 @@ export function createOpera({ schedule, manual, apply, now = () => Date.now(), t
       else manual.setBrightness(value, t, upcoming(sched, t)[0]?.at ?? null);
       return check(true);
     },
+    // Nuovi orari: la luminosità a mano resta fino al prossimo cambio previsto dai nuovi orari.
     async setSchedule(next) {
       sched = next;
+      const t = now();
+      if (manual.get(t).brightness) manual.setUntil(upcoming(sched, t)[0]?.at ?? null);
       return check();
     },
     schedule: () => sched,

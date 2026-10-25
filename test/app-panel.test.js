@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canReadInternals, canReadSocket, isRendererRequest } from '../server/app.js';
@@ -367,5 +367,24 @@ test('copia in data/ non valida: avviso, valgono i file di config/, errore nello
     } finally {
       await again.stop();
     }
+  });
+});
+
+test('salvataggi senza il contenuto essenziale: 400 e niente scritto', async () => {
+  await withPanelApp({ scenes: { 'a.js': SCENE } }, async ({ call, login, dataDir }) => {
+    const cookie = await login();
+    for (const body of [{}, { defaultMinutes: 5 }, { items: 'a.js' }, { items: null }]) {
+      const res = await call('PUT', '/api/panel/playlist', { cookie, body });
+      assert.deepEqual([res.status, res.json.error], [400, 'playlist: serve items (lista delle voci)'], JSON.stringify(body));
+    }
+    for (const body of [{}, { timezone: 'UTC' }]) {
+      const res = await call('PUT', '/api/panel/schedule', { cookie, body });
+      assert.deepEqual([res.status, res.json.error], [400, 'orari: serve programs'], JSON.stringify(body));
+    }
+    assert.equal(existsSync(join(dataDir, 'playlist.json')), false);
+    assert.equal(existsSync(join(dataDir, 'schedule.json')), false);
+    // Formato vecchio con bands: ancora accettato.
+    const legacy = await call('PUT', '/api/panel/schedule', { cookie, body: { timezone: 'UTC', bands: [{ from: '00:00', brightness: 0.4 }] } });
+    assert.equal(legacy.status, 200);
   });
 });
