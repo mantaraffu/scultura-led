@@ -1,11 +1,25 @@
 import { WebSocketServer } from 'ws';
 
-export function createHub({ server, path = '/ws', getSnapshot, onHeartbeat = () => {}, log = { warn() {} } }) {
+export function createHub({
+  server, path = '/ws', getSnapshot, onHeartbeat = () => {}, isRenderer = () => false, log = { warn() {} },
+}) {
   const wss = new WebSocketServer({ server, path, maxPayload: 2 * 1024 * 1024 });
+  const renderers = new Set();
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     // Senza listener un frame malformato farebbe cadere il processo.
     ws.on('error', (err) => log.warn(`Client WebSocket: ${err.message}`));
+    // Solo il renderer locale manda heartbeat e riceve comandi: gli altri client leggono e basta.
+    let renderer = false;
+    try {
+      renderer = isRenderer(req) === true;
+    } catch (err) {
+      log.warn(`Riconoscimento del renderer non riuscito: ${err.message}`);
+    }
+    if (renderer) {
+      renderers.add(ws);
+      ws.on('close', () => renderers.delete(ws));
+    }
     try {
       ws.send(JSON.stringify({ type: 'snapshot', ...getSnapshot() }));
     } catch (err) {
@@ -14,6 +28,7 @@ export function createHub({ server, path = '/ws', getSnapshot, onHeartbeat = () 
       return;
     }
     ws.on('message', (buf) => {
+      if (!renderer) return;
       let msg;
       try { msg = JSON.parse(buf); } catch { return; }
       if (msg?.type !== 'heartbeat') return;
@@ -21,12 +36,16 @@ export function createHub({ server, path = '/ws', getSnapshot, onHeartbeat = () 
     });
   });
 
+  function sendTo(clients, msg) {
+    const text = JSON.stringify(msg);
+    for (const client of clients) if (client.readyState === client.OPEN) client.send(text);
+  }
+
   return {
-    broadcast(msg) {
-      const text = JSON.stringify(msg);
-      for (const client of wss.clients) if (client.readyState === client.OPEN) client.send(text);
-    },
+    broadcast: (msg) => sendTo(wss.clients, msg),
+    command: (msg) => sendTo(renderers, msg),
     clients: () => wss.clients.size,
+    renderers: () => renderers.size,
     close() {
       for (const client of wss.clients) client.terminate();
       return new Promise((resolve) => wss.close(resolve));

@@ -18,6 +18,16 @@ const JPEG = 'data:image/jpeg;base64,';
 
 export const isLocalAddress = (address) => LOCAL.has(address);
 
+// Il renderer gira su questo computer, si dichiara con ?role=renderer e, se il browser manda Origin,
+// arriva da una pagina di questo stesso server (non da un altro sito aperto nel browser).
+export function isRendererRequest(req) {
+  if (!isLocalAddress(req.socket?.remoteAddress)) return false;
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  if (url.searchParams.get('role') !== 'renderer') return false;
+  const origin = req.headers?.origin;
+  return origin === undefined || origin === `http://${req.headers.host}`;
+}
+
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 
 function readBody(req, limit = 64 * 1024) {
@@ -135,7 +145,7 @@ export function createApp({
     if (req.method === 'GET' && pathname === '/api/data') return send(200, dataView());
     if (req.method === 'GET' && pathname === '/api/status') {
       return send(200, {
-        sources: statuses(), clients: hub.clients(), renderer, layoutError,
+        sources: statuses(), clients: hub.clients(), renderers: hub.renderers(), renderer, layoutError,
         vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(), soft: display.soft(),
       });
     }
@@ -169,8 +179,8 @@ export function createApp({
         return send(200, { ok: true, applied: result.applied, display: display.desired(), vx400Connected: vx400?.status().connected ?? false });
       }
       if (!COMMANDS.has(msg?.command)) return send(400, { error: 'comando sconosciuto' });
-      hub.broadcast({ ...msg, type: 'command' });
-      return send(200, { ok: true, clients: hub.clients() });
+      hub.command({ ...msg, type: 'command' });
+      return send(200, { ok: true, renderers: hub.renderers() });
     }
     if (req.method === 'GET') {
       const file = await serveStatic(mounts, pathname);
@@ -194,6 +204,7 @@ export function createApp({
     server,
     log,
     onHeartbeat,
+    isRenderer: isRendererRequest,
     getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), readings: store.rows() }),
   });
 
@@ -207,7 +218,7 @@ export function createApp({
       ...vx400Options,
     });
   }
-  const display = createDisplay({ vx400, broadcast: (msg) => hub.broadcast(msg) });
+  const display = createDisplay({ vx400, broadcast: (msg) => hub.command(msg) });
 
   function ingest(readings) {
     const fresh = store.add(readings);

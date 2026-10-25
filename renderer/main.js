@@ -16,7 +16,7 @@ let beats = 0;
 let lastFrameLog = -Infinity;
 
 function connect() {
-  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?role=renderer`);
   socket.onopen = () => { retryMs = 1000; };
   socket.onmessage = (ev) => {
     let msg;

@@ -17,7 +17,7 @@ async function setup(opts) {
 const nextMessage = (ws) => new Promise((resolve) => ws.once('message', (m) => resolve(JSON.parse(m))));
 
 test('onHeartbeat che lancia: registrato, il server e il client restano vivi', async () => {
-  const h = await setup({ getSnapshot: () => ({ readings: [] }), onHeartbeat: () => { throw new Error('boom'); } });
+  const h = await setup({ getSnapshot: () => ({ readings: [] }), isRenderer: () => true, onHeartbeat: () => { throw new Error('boom'); } });
   try {
     const ws = new WebSocket(h.url);
     await nextMessage(ws);
@@ -60,6 +60,57 @@ test('messaggio oltre 2 MB: connessione chiusa, server vivo', async () => {
     const ok = new WebSocket(h.url);
     assert.equal((await nextMessage(ok)).type, 'snapshot');
     ok.close();
+  } finally {
+    await h.stop();
+  }
+});
+
+test('heartbeat dei client non renderer ignorati; comandi solo ai renderer', async () => {
+  const beats = [];
+  const h = await setup({
+    getSnapshot: () => ({ readings: [] }),
+    onHeartbeat: (m) => beats.push(m),
+    isRenderer: (req) => req.url.includes('role=renderer'),
+  });
+  try {
+    const renderer = new WebSocket(`${h.url}?role=renderer`);
+    const other = new WebSocket(h.url);
+    await Promise.all([nextMessage(renderer), nextMessage(other)]);
+    assert.equal(h.hub.clients(), 2);
+    assert.equal(h.hub.renderers(), 1);
+
+    other.send(JSON.stringify({ type: 'heartbeat', fps: 1 }));
+    renderer.send(JSON.stringify({ type: 'heartbeat', fps: 2 }));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(beats.map((b) => b.fps), [2]);
+
+    const stray = [];
+    other.on('message', (m) => stray.push(JSON.parse(m)));
+    const got = nextMessage(renderer);
+    h.hub.command({ type: 'command', command: 'reload' });
+    assert.deepEqual(await got, { type: 'command', command: 'reload' });
+    const both = Promise.all([nextMessage(renderer), nextMessage(other)]);
+    h.hub.broadcast({ type: 'reading', readings: [] });
+    await both;
+    assert.deepEqual(stray, [{ type: 'reading', readings: [] }]);
+
+    renderer.close();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(h.hub.renderers(), 0);
+    other.close();
+  } finally {
+    await h.stop();
+  }
+});
+
+test('isRenderer che lancia: client normale, avviso nel log', async () => {
+  const h = await setup({ getSnapshot: () => ({ readings: [] }), isRenderer: () => { throw new Error('rotto'); } });
+  try {
+    const ws = new WebSocket(h.url);
+    await nextMessage(ws);
+    assert.equal(h.hub.renderers(), 0);
+    assert.match(h.warnings.join(), /rotto/);
+    ws.close();
   } finally {
     await h.stop();
   }

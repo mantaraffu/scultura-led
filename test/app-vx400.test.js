@@ -53,7 +53,7 @@ test('senza vx400.json: VX400 spento, il renderer fa da sé', async () => {
     assert.deepEqual(status.vx400, { enabled: false });
     assert.deepEqual(status.display, { brightness: 1, blackout: false });
 
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
     const snapshot = await new Promise((resolve) => ws.once('message', (m) => resolve(JSON.parse(m))));
     assert.deepEqual(snapshot.display, { softBrightness: 1, softBlackout: false });
     const received = [];
@@ -79,7 +79,7 @@ test('con il finto VX400: stato voluto applicato al controller, ripiego quando c
       await until(async () => (await get('/api/status')).vx400.connected);
       assert.equal(fake.state.brightness, 255);
 
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
       const snapshot = await new Promise((resolve) => ws.once('message', (m) => resolve(JSON.parse(m))));
       assert.deepEqual(snapshot.display, { softBrightness: 1, softBlackout: false });
       const received = [];
@@ -122,7 +122,7 @@ test('snapshot con VX400 non raggiungibile porta il ripiego voluto', async () =>
       await until(async () => !(await get('/api/status')).vx400.connected);
       await command({ command: 'brightness', value: 0.5 });
       await command({ command: 'blackout', value: true });
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
       const snapshot = await new Promise((resolve) => ws.once('message', (m) => resolve(JSON.parse(m))));
       assert.deepEqual(snapshot.display, { softBrightness: 0.5, softBlackout: true });
       ws.close();
@@ -138,7 +138,7 @@ test('VX400 che rifiuta il comando: applied false e ripiego sul renderer', async
   try {
     await withApp({ enabled: true, host: '127.0.0.1', port: vxPort }, async ({ port, get, command }) => {
       await until(async () => (await get('/api/status')).vx400.connected);
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
       await new Promise((resolve) => ws.once('message', resolve));
       const received = [];
       ws.on('message', (m) => received.push(JSON.parse(m)));

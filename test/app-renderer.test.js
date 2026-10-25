@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { createApp, isLocalAddress } from '../server/app.js';
+import { createApp, isLocalAddress, isRendererRequest } from '../server/app.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const repo = fileURLToPath(new URL('..', import.meta.url));
@@ -110,7 +110,7 @@ test('/api/scenes elenca i .js in ordine, senza bozze né file nascosti', async 
 test('heartbeat: stato del renderer e miniatura', async () => {
   await withApp({}, async (port) => {
     assert.equal((await fetch(`http://127.0.0.1:${port}/api/thumbnail`)).status, 404);
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
     await nextMessage(ws);
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
     ws.send(JSON.stringify({
@@ -143,7 +143,7 @@ test('heartbeat: stato del renderer e miniatura', async () => {
 
 test('POST /api/command da questo computer arriva al renderer', async () => {
   await withApp({}, async (port) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=renderer`);
     await nextMessage(ws);
     const post = (body) => fetch(`http://127.0.0.1:${port}/api/command`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body,
@@ -173,4 +173,32 @@ test('POST /api/command da questo computer arriva al renderer', async () => {
 test('isLocalAddress', () => {
   for (const a of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) assert.equal(isLocalAddress(a), true, a);
   for (const a of ['192.168.1.20', '::ffff:192.168.1.20', undefined]) assert.equal(isLocalAddress(a), false, String(a));
+});
+
+test('heartbeat da un client che non si dichiara renderer: ignorato', async () => {
+  await withApp({}, async (port) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await nextMessage(ws);
+    ws.send(JSON.stringify({ type: 'heartbeat', fps: 58, scene: 'a.js' }));
+    await new Promise((r) => setTimeout(r, 100));
+    const status = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
+    assert.equal(status.renderer, null);
+    assert.equal(status.renderers, 0);
+    ws.close();
+  });
+});
+
+test('isRendererRequest: locale, role=renderer, Origin assente o uguale al server', () => {
+  const req = ({ addr = '127.0.0.1', url = '/ws?role=renderer', origin } = {}) => ({
+    socket: { remoteAddress: addr },
+    url,
+    headers: { host: '127.0.0.1:8080', ...(origin ? { origin } : {}) },
+  });
+  assert.equal(isRendererRequest(req()), true);
+  assert.equal(isRendererRequest(req({ origin: 'http://127.0.0.1:8080' })), true);
+  assert.equal(isRendererRequest(req({ addr: '192.168.1.5' })), false);
+  assert.equal(isRendererRequest(req({ url: '/ws' })), false);
+  assert.equal(isRendererRequest(req({ url: '/ws?role=panel' })), false);
+  assert.equal(isRendererRequest(req({ origin: 'http://evil.example' })), false);
+  assert.equal(isRendererRequest(req({ origin: 'http://127.0.0.1:9999' })), false);
 });
