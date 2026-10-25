@@ -29,10 +29,14 @@ const INTERNAL = new Set(['/api/data', '/api/status', '/api/scenes', '/api/thumb
 
 export const isLocalAddress = (address) => LOCAL.has(address);
 
+// Dietro un proxy o un tunnel sullo stesso Mac le richieste da internet arrivano da 127.0.0.1: queste intestazioni le tradiscono.
+const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'cf-connecting-ip'];
+export const isLocalRequest = (req) => isLocalAddress(req.socket?.remoteAddress) && !PROXY_HEADERS.some((h) => req.headers?.[h] !== undefined);
+
 // Il renderer gira su questo computer, si dichiara con ?role=renderer e, se il browser manda Origin,
 // arriva da una pagina di questo stesso server (non da un altro sito aperto nel browser).
 export function isRendererRequest(req) {
-  if (!isLocalAddress(req.socket?.remoteAddress)) return false;
+  if (!isLocalRequest(req)) return false;
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (url.searchParams.get('role') !== 'renderer') return false;
   const origin = req.headers?.origin;
@@ -41,7 +45,7 @@ export function isRendererRequest(req) {
 
 // Letture interne (dati, stato, miniatura, WebSocket in lettura): da questo computer o con la sessione del pannello.
 export function canReadInternals(req, sessions) {
-  return isLocalAddress(req.socket?.remoteAddress) || sessions.check(sessionToken(req)) !== null;
+  return isLocalRequest(req) || sessions.check(sessionToken(req)) !== null;
 }
 
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
@@ -187,7 +191,7 @@ export function createApp({
     }
     if (req.method === 'POST' && pathname === '/api/command') {
       // Fino al pannello con password (piano 4) i comandi arrivano solo da questo computer.
-      if (!isLocalAddress(req.socket.remoteAddress)) return send(403, { error: 'solo da questo computer' });
+      if (!isLocalRequest(req)) return send(403, { error: 'solo da questo computer' });
       // Una pagina web aperta nel browser non deve poter mandare comandi.
       if (req.headers.origin !== undefined) return send(403, { error: 'solo da questo computer' });
       if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) {

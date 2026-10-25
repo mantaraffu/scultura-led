@@ -50,18 +50,19 @@ export function createPanelRoutes({
   // Un solo controllo della password alla volta: gli accessi in parallelo non devono vedere il blocco prima che l'errore precedente sia registrato.
   let loginQueue = Promise.resolve();
 
-  function login(req, res) {
-    const run = loginQueue.then(() => checkLogin(req, res));
+  async function login(req, res) {
+    // Il corpo si legge prima di entrare in coda: un client lento non deve bloccare gli altri accessi.
+    const { password } = await readJson(req, 4 * 1024);
+    const run = loginQueue.then(() => checkLogin(password, res));
     loginQueue = run.catch(() => {});
     return run;
   }
 
-  async function checkLogin(req, res) {
+  async function checkLogin(password, res) {
     const locked = limiter.lockedUntil();
     if (locked) throw new HttpError(429, `troppi tentativi sbagliati: riprova tra ${Math.ceil((locked - now()) / 60000)} minuti`);
     const admin = readAdmin(adminFile);
     if (!admin) throw new HttpError(409, 'password non impostata: sul Mac esegui npm run password');
-    const { password } = await readJson(req);
     if (!(await verifyPassword(password, admin.hash))) {
       if (limiter.fail()) log.warn('Pannello: troppi accessi sbagliati, accesso bloccato per 5 minuti');
       throw new HttpError(401, 'password sbagliata');
@@ -90,11 +91,12 @@ export function createPanelRoutes({
     if (req.method !== 'GET' && !sameOrigin(req)) throw new HttpError(403, 'richiesta da un\'altra pagina: non permessa');
     if (name === 'GET /api/panel/auth') {
       const locked = limiter.lockedUntil();
+      const loggedIn = sessions.check(sessionToken(req)) !== null;
       return sendJson(res, 200, {
         configured: readAdmin(adminFile) !== null,
-        loggedIn: sessions.check(sessionToken(req)) !== null,
+        loggedIn,
         lockedUntil: locked ? new Date(locked).toISOString() : null,
-      });
+      }, loggedIn ? { 'set-cookie': cookie(sessionToken(req), MAX_AGE_S) } : {});
     }
     if (name === 'POST /api/panel/login') return login(req, res);
     const token = sessionToken(req);
@@ -105,7 +107,7 @@ export function createPanelRoutes({
       return sendJson(res, 200, { ok: true }, { 'set-cookie': cookie('', 0) });
     }
     if (name === 'POST /api/panel/password') return changePassword(req, res, key);
-    if (name === 'GET /api/panel/state') return sendJson(res, 200, getState());
+    if (name === 'GET /api/panel/state') return sendJson(res, 200, getState(), { 'set-cookie': cookie(token, MAX_AGE_S) });
     if (name === 'GET /api/panel/thumbnail') {
       const jpeg = getThumbnail();
       if (!jpeg) throw new HttpError(404, 'nessuna miniatura');

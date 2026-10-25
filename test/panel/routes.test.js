@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +40,7 @@ async function setup({ admin = true, secureCookies = false, actions = {} } = {})
     return { res, cookie: res.headers['set-cookie']?.[0]?.split(';')[0] ?? null };
   };
   return {
-    api, login, t, logs, adminFile, sessions,
+    port, api, login, t, logs, adminFile, sessions,
     done: async () => { await new Promise((r) => server.close(r)); rmSync(dir, { recursive: true, force: true }); },
   };
 }
@@ -201,6 +201,37 @@ test('accessi in parallelo: il blocco dopo 5 errori non si aggira (5 volte 401, 
     const codes = results.map((r) => r.res.status);
     assert.equal(codes.filter((c) => c === 401).length, 5);
     assert.equal(codes.filter((c) => c === 429).length, 3);
+  } finally {
+    await s.done();
+  }
+});
+
+test('un accesso con il corpo incompleto non rallenta gli altri accessi', async () => {
+  const s = await setup();
+  const stalled = request({ host: '127.0.0.1', port: s.port, method: 'POST', path: '/api/panel/login', headers: { origin: `http://127.0.0.1:${s.port}`, 'content-type': 'application/json', 'content-length': '100' } });
+  stalled.on('error', () => {});
+  try {
+    stalled.write('{"password":');
+    await new Promise((r) => setTimeout(r, 100));
+    const t0 = Date.now();
+    const { res } = await s.login();
+    assert.equal(res.status, 200);
+    assert.ok(Date.now() - t0 < 1000);
+  } finally {
+    stalled.destroy();
+    await s.done();
+  }
+});
+
+test('il cookie si rinnova con state e auth; senza sessione niente Set-Cookie', async () => {
+  const s = await setup({ secureCookies: true });
+  try {
+    assert.equal((await s.api('GET', '/api/panel/auth')).headers['set-cookie'], undefined);
+    const { cookie } = await s.login();
+    for (const path of ['/api/panel/state', '/api/panel/auth']) {
+      const res = await s.api('GET', path, { cookie });
+      assert.equal(res.headers['set-cookie'][0], `${cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000; Secure`, path);
+    }
   } finally {
     await s.done();
   }
