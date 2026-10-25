@@ -7,6 +7,8 @@ import { reloadPage } from './cdp.js';
 import { localParts, clockMinutes } from '../scheduler/schedule.js';
 
 const NIGHTLY_WINDOW_MIN = 5;
+const CRASH_WAIT_MS = 2000;
+const CRASH_WAIT_MAX_MS = 60000;
 
 export function resolveSupervisorConfig(raw = {}) {
   const c = { enabled: false, kiosk: true, debugPort: 9222, reboot: true, chrome: CHROME, ...raw };
@@ -47,13 +49,15 @@ export function createSupervisor({
   launch = launchChrome, close = stopChrome, killOrphans = killProfile, cleanExit = markCleanExit,
   reload = () => reloadPage({ port: debugPort }), restartMac = rebootMac,
   now = () => Date.now(), log = console, watchdog: watchdogOptions = {},
+  setTimer = setTimeout, clearTimer = clearTimeout,
 }) {
   const watchdog = createWatchdog({ ...watchdogOptions, lastReboot: readLastReboot(stateFile) });
   const nightly = restartChromeAt === null ? null : clockMinutes(restartChromeAt);
   let child = null;
   let timer = null;
   let stopped = true;
-  let busy = false; // riavvio di Chrome in corso
+  let busy = false; // riavvio di Chrome in corso (o in attesa dopo un crash)
+  let crashWait = null; // timer dell'attesa prima di riavviare Chrome dopo un crash
   let lastAction = null;
   let nightlyDone = null; // giorno dell'ultimo riavvio notturno
 
@@ -63,18 +67,37 @@ export function createSupervisor({
 
   async function startChrome() {
     await killOrphans(profileDir);
+    if (stopped) return; // fermato durante l'attesa: niente Chrome
     cleanExit(profileDir);
     const c = launch({ binary, args: chromeArgs({ url, profileDir, debugPort, kiosk }) });
     child = c;
-    c.on('error', (err) => log.error(`Chrome non avviato: ${err.message}`));
+    c.on('error', (err) => {
+      // Es. binario mancante: arriva 'error' senza 'exit'.
+      if (child === c) child = null;
+      log.warn(`Chrome non avviato o in errore: ${err.message}`);
+    });
     c.on('exit', (code, signal) => {
       if (child !== c) return; // uscita voluta: riavvio o stop
       child = null;
       if (stopped) return;
       log.warn(`Chrome è uscito da solo (codice ${code}, segnale ${signal})`);
-      perform(watchdog.crashed(now()));
+      perform(watchdog.crashed(now()), { afterCrash: true });
     });
     watchdog.chromeStarted(now());
+  }
+
+  // Dopo un crash si aspetta prima di rilanciare: 2 s, 4 s, 8 s... fino a 60 s. Intanto busy blocca
+  // gli altri riavvii (watchdog e notturno).
+  function restartAfterWait() {
+    const recent = watchdog.status(now()).restartsRecent;
+    const ms = Math.min(CRASH_WAIT_MS * 2 ** Math.max(recent - 1, 0), CRASH_WAIT_MAX_MS);
+    busy = true;
+    crashWait = setTimer(() => {
+      crashWait = null;
+      busy = false;
+      restart();
+    }, ms);
+    return ms;
   }
 
   async function restart() {
@@ -92,13 +115,16 @@ export function createSupervisor({
     }
   }
 
-  function perform(decision) {
+  function perform(decision, { afterCrash = false } = {}) {
     if (!decision || stopped) return;
     const { action, reason } = decision;
     note(action, reason);
     if (action === 'reload') {
       log.warn(`Renderer: ${reason}, ricarico la pagina`);
       reload().catch((err) => log.warn(`Ricarica della pagina non riuscita: ${err.message}`));
+    } else if (action === 'restart' && afterCrash) {
+      const ms = restartAfterWait();
+      log.warn(`Renderer: ${reason}, riavvio Chrome tra ${ms / 1000} s`);
     } else if (action === 'restart') {
       log.warn(`Renderer: ${reason}, riavvio Chrome`);
       restart();
@@ -153,12 +179,17 @@ export function createSupervisor({
       } catch (err) {
         log.error(`Chrome non avviato: ${err.message}`);
       }
-      timer = setInterval(tick, tickMs);
+      if (!stopped) timer = setInterval(tick, tickMs);
     },
     async stop() {
       stopped = true;
       clearInterval(timer);
       timer = null;
+      if (crashWait !== null) {
+        clearTimer(crashWait);
+        crashWait = null;
+        busy = false;
+      }
       const old = child;
       child = null;
       await close(old);

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,4 +74,16 @@ test('killProfile chiude i processi con quel profilo, solo quelli', async () => 
     other.kill('SIGKILL');
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('stopChrome: se dopo SIGKILL non arriva l\'uscita, si risolve comunque', async () => {
+  const deaf = new EventEmitter();
+  deaf.exitCode = null;
+  deaf.signalCode = null;
+  const signals = [];
+  deaf.kill = (s) => { signals.push(s); };
+  const t0 = Date.now();
+  await stopChrome(deaf, { graceMs: 30, killWaitMs: 30 });
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+  assert.ok(Date.now() - t0 < 1000);
 });

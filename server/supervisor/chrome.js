@@ -34,13 +34,19 @@ export function launchChrome({ binary = CHROME, args, spawn = nodeSpawn }) {
   return spawn(binary, args, { stdio: 'ignore' });
 }
 
-// Chiude Chrome: SIGTERM, poi SIGKILL se dopo graceMs è ancora vivo.
-export function stopChrome(child, { graceMs = 5000 } = {}) {
+// Chiude Chrome: SIGTERM, poi SIGKILL se dopo graceMs è ancora vivo. Se nemmeno dopo killWaitMs
+// arriva l'uscita, si risolve comunque: chi chiama deve poter proseguire.
+export function stopChrome(child, { graceMs = 5000, killWaitMs = 3000 } = {}) {
   return new Promise((resolve) => {
     if (!child || child.exitCode !== null || child.signalCode !== null) return resolve();
-    const timer = setTimeout(() => child.kill('SIGKILL'), graceMs);
+    let giveUp = null;
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      giveUp = setTimeout(resolve, killWaitMs);
+    }, graceMs);
     child.once('exit', () => {
       clearTimeout(timer);
+      clearTimeout(giveUp);
       resolve();
     });
     child.kill('SIGTERM');

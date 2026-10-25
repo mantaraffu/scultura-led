@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSupervisor, resolveSupervisorConfig } from '../../server/supervisor/supervisor.js';
@@ -19,6 +19,7 @@ function setup(options = {}, start = NOON) {
   const calls = [];
   const children = [];
   const logs = [];
+  const timers = []; // attese tra i riavvii dopo un crash: si eseguono a mano
   let t = start;
   const sup = createSupervisor({
     url: 'http://127.0.0.1:8080/renderer/',
@@ -35,17 +36,27 @@ function setup(options = {}, start = NOON) {
       calls.push('launch');
       return c;
     },
-    close: async (c) => { calls.push(c ? `close ${c.pid}` : 'close -'); },
+    // Come stopChrome vero: il processo chiuso emette 'exit'.
+    close: async (c) => {
+      calls.push(c ? `close ${c.pid}` : 'close -');
+      c?.emit('exit', null, 'SIGTERM');
+    },
     killOrphans: async () => { calls.push('killOrphans'); },
     cleanExit: () => { calls.push('cleanExit'); },
     reload: async () => { calls.push('reload'); },
     restartMac: async () => { calls.push('reboot'); },
     now: () => t,
+    setTimer: (fn, ms) => {
+      const timer = { fn, ms, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimer: (timer) => { if (timer) timer.cleared = true; },
     log: { info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m) },
     ...options,
   });
   return {
-    sup, calls, children, logs, dir,
+    sup, calls, children, logs, dir, timers,
     launches: () => calls.filter((c) => c === 'launch').length,
     async tickAt(ms, beat = null) {
       t = ms;
@@ -53,10 +64,16 @@ function setup(options = {}, start = NOON) {
       sup.tick();
       await settle();
     },
+    async runTimers() {
+      for (const timer of timers.splice(0)) if (!timer.cleared) timer.fn();
+      await settle();
+    },
+    // Chrome esce da solo; poi passa l'attesa prima del riavvio.
     async crash(ms) {
       t = ms;
       children.at(-1).c.emit('exit', 1, null);
       await settle();
+      await this.runTimers();
     },
     async done() {
       await sup.stop();
@@ -115,7 +132,7 @@ test('nessun heartbeat: ricarica, poi riavvio di Chrome', async () => {
   }
 });
 
-test('Chrome esce da solo: riavvio immediato; dopo stop nessun riavvio', async () => {
+test('Chrome esce da solo: riavvio dopo l\'attesa; dopo stop nessun riavvio', async () => {
   const h = setup();
   await h.sup.start();
   await h.crash(NOON + S);
@@ -212,4 +229,133 @@ test('resolveSupervisorConfig: predefiniti ed errori', () => {
   assert.throws(() => resolveSupervisorConfig({ enabled: 'si' }), /enabled/);
   assert.throws(() => resolveSupervisorConfig({ debugPort: 80 }), /debugPort/);
   assert.throws(() => resolveSupervisorConfig({ chrome: '' }), /chrome/);
+});
+
+test('dopo un crash l\'attesa prima del riavvio raddoppia (2 s, 4 s, ...) e nel frattempo nessun altro riavvio', async () => {
+  const h = setup({ reboot: false });
+  try {
+    await h.sup.start();
+    const delays = [];
+    for (let k = 1; k <= 3; k++) {
+      h.children.at(-1).c.emit('exit', 1, null);
+      await settle();
+      assert.equal(h.launches(), k); // ancora in attesa
+      assert.equal(h.sup.status().running, false);
+      // Durante l'attesa il watchdog e il riavvio notturno non intervengono.
+      await h.tickAt(NOON + k * 60 * S);
+      assert.equal(h.launches(), k);
+      delays.push(h.timers.at(-1).ms);
+      await h.runTimers();
+      assert.equal(h.launches(), k + 1);
+    }
+    assert.deepEqual(delays, [2000, 4000, 8000]);
+  } finally {
+    await h.done();
+  }
+});
+
+test('attesa massima 60 s; stop durante l\'attesa annulla il riavvio', async () => {
+  const h = setup({ watchdog: { maxRestarts: 100 } });
+  await h.sup.start();
+  for (let k = 1; k <= 7; k++) await h.crash(NOON + k * S);
+  h.children.at(-1).c.emit('exit', 1, null);
+  await settle();
+  assert.equal(h.timers.at(-1).ms, 60000);
+  const launches = h.launches();
+  await h.done();
+  assert.equal(h.timers.at(-1).cleared, true);
+  await h.runTimers();
+  assert.equal(h.launches(), launches);
+});
+
+test('restart: busy torna false anche se close lancia', async () => {
+  let fail = true;
+  const h = setup({
+    close: async (c) => {
+      h.calls.push('close');
+      if (fail) throw new Error('chiusura rotta');
+      c?.emit('exit', null, 'SIGTERM');
+    },
+  });
+  try {
+    await h.sup.start();
+    await h.tickAt(NOON + 30 * S);
+    await h.tickAt(NOON + 45 * S); // riavvio: close lancia
+    assert.match(h.logs.join('\n'), /Riavvio di Chrome non riuscito: chiusura rotta/);
+    fail = false;
+    await h.tickAt(NOON + 75 * S);
+    await h.tickAt(NOON + 90 * S); // il riavvio successivo non è bloccato
+    assert.equal(h.launches(), 2);
+  } finally {
+    await h.done();
+  }
+});
+
+test('spawn fallito (errore senza uscita): Chrome risulta fermo e si logga', async () => {
+  const h = setup();
+  try {
+    await h.sup.start();
+    h.children[0].c.emit('error', new Error('spawn ENOENT'));
+    assert.equal(h.sup.status().running, false);
+    assert.equal(h.sup.status().pid, null);
+    assert.match(h.logs.join('\n'), /spawn ENOENT/);
+  } finally {
+    await h.done();
+  }
+});
+
+test('stop durante killOrphans lento: Chrome non viene lanciato', async () => {
+  let release;
+  const h = setup({
+    killOrphans: () => new Promise((r) => { release = r; }),
+  });
+  try {
+    const starting = h.sup.start();
+    await settle();
+    await h.sup.stop();
+    release();
+    await starting;
+    assert.equal(h.launches(), 0);
+    assert.equal(h.sup.status().running, false);
+  } finally {
+    await h.done();
+  }
+});
+
+test('restartsRecent conta solo le escalation, non il riavvio notturno', async () => {
+  const h = setup({}, Date.parse('2026-10-25T03:55:00Z'));
+  const at = (s) => Date.parse(`2026-10-25T${s}Z`);
+  try {
+    await h.sup.start();
+    await h.tickAt(at('03:55:30'));
+    await h.tickAt(at('03:55:45')); // escalation: riavvio di Chrome
+    assert.equal(h.launches(), 2);
+    assert.equal(h.sup.status().restartsRecent, 1);
+    await h.tickAt(at('04:00:30'), good); // riavvio notturno
+    assert.equal(h.launches(), 3);
+    assert.equal(h.sup.status().lastAction.reason, 'riavvio notturno');
+    assert.equal(h.sup.status().restartsRecent, 1);
+    await h.tickAt(at('04:01:00'));
+    await h.tickAt(at('04:01:15')); // seconda escalation
+    assert.equal(h.launches(), 4);
+    assert.equal(h.sup.status().restartsRecent, 2);
+    assert.equal(h.calls.includes('reboot'), false);
+  } finally {
+    await h.done();
+  }
+});
+
+test('file di stato rotto o lastReboot non numerico: nessun errore, lastReboot null', async () => {
+  for (const content of ['{rotto', JSON.stringify({ lastReboot: 'ieri' }), 'null']) {
+    const dir = mkdtempSync(join(tmpdir(), 'sup-'));
+    try {
+      writeFileSync(join(dir, 'supervisor.json'), content);
+      const h = setup({ dir });
+      await h.sup.start();
+      assert.equal(h.sup.status().lastReboot, null);
+      await h.sup.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 });
