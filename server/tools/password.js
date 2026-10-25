@@ -12,9 +12,20 @@ const lines = rl[Symbol.asyncIterator]();
 
 // Da terminale la password non si vede mentre si scrive.
 async function ask(prompt) {
+  let onSigint = null;
   if (tty) {
     process.stdout.write(prompt);
-    spawnSync('stty', ['-echo'], { stdio: 'inherit' });
+    const off = spawnSync('stty', ['-echo'], { stdio: 'inherit' });
+    if (off.error || off.status !== 0) {
+      throw new Error('non riesco a nascondere la password digitata (stty): operazione annullata');
+    }
+    // Ctrl+C esce subito: prima si riattiva l'eco del terminale.
+    onSigint = () => {
+      spawnSync('stty', ['echo'], { stdio: 'inherit' });
+      process.stdout.write('\n');
+      process.exit(130);
+    };
+    process.once('SIGINT', onSigint);
   }
   try {
     const { value, done } = await lines.next();
@@ -22,6 +33,7 @@ async function ask(prompt) {
     return value;
   } finally {
     if (tty) {
+      process.removeListener('SIGINT', onSigint);
       spawnSync('stty', ['echo'], { stdio: 'inherit' });
       process.stdout.write('\n');
     }

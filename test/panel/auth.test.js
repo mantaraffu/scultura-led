@@ -90,3 +90,30 @@ test('limiter: al quinto errore blocca per 5 minuti, poi si riprova; un successo
   t = 5 * 60 * 1000;
   assert.equal(l.lockedUntil(), null);
 });
+
+test('verifyPassword: parametri scrypt fuori misura o campi vuoti → false, senza lanciare', async () => {
+  const good = (await hashPassword('una-password-lunga')).split('$');
+  const make = (i, v) => good.map((x, j) => (j === i ? v : x)).join('$');
+  for (const bad of [make(1, String(2 ** 21)), make(1, '1000'), make(2, '0'), make(3, '100'), make(4, ''), make(5, '')]) {
+    assert.equal(await verifyPassword('una-password-lunga', bad), false, bad);
+  }
+});
+
+test('password: NFC e NFD della stessa parola sono la stessa password', async () => {
+  const hash = await hashPassword('caffè-lungo-1'.normalize('NFD'));
+  assert.equal(await verifyPassword('caffè-lungo-1'.normalize('NFC'), hash), true);
+});
+
+test('sessions.json ha permessi 0600; destroyAllExcept("constructor") non lascia sessioni', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sess-'));
+  try {
+    const file = join(dir, 'sessions.json');
+    const s = createSessions({ file, now: () => 0 });
+    const a = s.create();
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    s.destroyAllExcept('constructor');
+    assert.equal(s.check(a), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -16,7 +16,7 @@ export async function hashPassword(password) {
     throw new Error(`la password deve avere almeno ${MIN_PASSWORD} caratteri`);
   }
   const salt = randomBytes(16);
-  const key = await scrypt(password, salt, KEY_BYTES, { N, r: R, p: P });
+  const key = await scrypt(password.normalize('NFC'), salt, KEY_BYTES, { N, r: R, p: P });
   return `scrypt$${N}$${R}$${P}$${salt.toString('base64')}$${key.toString('base64')}`;
 }
 
@@ -28,8 +28,10 @@ export async function verifyPassword(password, stored) {
   const salt = Buffer.from(parts[4], 'base64');
   const expected = Buffer.from(parts[5], 'base64');
   if (![n, r, p].every(Number.isInteger) || salt.length === 0 || expected.length === 0) return false;
+  // Parametri fuori misura: si rifiuta senza calcolare (evita costi o errori enormi).
+  if (n < 1024 || n > 1048576 || (n & (n - 1)) !== 0 || r < 1 || r > 32 || p < 1 || p > 16) return false;
   try {
-    const key = await scrypt(password, salt, expected.length, { N: n, r, p, maxmem: 64 * 1024 * 1024 });
+    const key = await scrypt(password.normalize('NFC'), salt, expected.length, { N: n, r, p, maxmem: 64 * 1024 * 1024 });
     return timingSafeEqual(key, expected);
   } catch {
     return false;
@@ -97,7 +99,7 @@ export function createSessions({ file, now = () => Date.now(), ttlMs = 30 * 24 *
       save();
     },
     destroyAllExcept(key) {
-      sessions = key && sessions[key] ? { [key]: sessions[key] } : {};
+      sessions = key && Object.hasOwn(sessions, key) ? { [key]: sessions[key] } : {};
       save();
     },
   };
