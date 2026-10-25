@@ -32,6 +32,7 @@ Nella cartella `config/`:
 - `vx400.json`: `enabled: true` e l'indirizzo IP fisso del VX400 concordato con l'IT.
 - `supervisor.json`: `enabled: true` (già così nel repository).
 - `schedule.json` e `playlist.json`: orari e scene.
+  Sono solo i valori di partenza: playlist e orari modificati dal pannello stanno in `data/` (`data/playlist.json`, `data/schedule.json`), valgono al posto di questi e sopravvivono agli aggiornamenti.
 - Password del pannello: `npm run password` (la chiede due volte, almeno 10 caratteri). Finisce in `config/admin.json`, fuori dal repository. Se la dimentichi, rilancia lo stesso comando.
 - `panel.json` (facoltativo): `{ "secureCookies": true }` solo quando il pannello sarà raggiungibile in HTTPS da fuori.
 
@@ -79,3 +80,5 @@ git pull            # oppure copia la nuova versione
 npm ci
 launchctl kickstart -k gui/$(id -u)/it.accademiasironi.scultura
 ```
+
+Playlist e orari modificati dal pannello stanno in `data/` e sopravvivono agli aggiornamenti; `config/schedule.json` e `config/playlist.json` sono solo i valori di partenza.

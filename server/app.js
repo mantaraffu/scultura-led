@@ -85,8 +85,23 @@ export function createApp({
     }
   }
 
+  // Playlist e orari salvati dal pannello stanno in data/ (sopravvivono agli aggiornamenti);
+  // i file di config/ sono solo i valori di partenza. Copia in data/ sbagliata: avviso e si usa config/.
+  const savedPath = (name) => join(dataDir, name);
+  function saved(name, file, resolve) {
+    const path = savedPath(name);
+    if (!existsSync(path)) return optional(file, resolve);
+    try {
+      return { value: resolve(readJson(path)), error: null };
+    } catch (err) {
+      log.warn(`data/${name} non valido, uso ${file}: ${err.message}`);
+      const fallback = optional(file, resolve);
+      return { value: fallback.value, error: `data/${name}: ${err.message}` };
+    }
+  }
+
   const { value: layout, error: layoutError } = optional('layout.json', resolveLayout);
-  let schedule = optional(scheduleFile, resolveSchedule);
+  let schedule = saved('schedule.json', scheduleFile, resolveSchedule);
 
   // VX400: senza file o con enabled false il renderer fa da sé luminosità e blackout.
   const vx400Path = join(configDir, vx400File);
@@ -303,7 +318,7 @@ export function createApp({
     log,
   });
 
-  let playlistConfig = optional(playlistFile, resolvePlaylist);
+  let playlistConfig = saved('playlist.json', playlistFile, resolvePlaylist);
   const playlist = createPlaylist({ config: playlistConfig.value, listScenes, send: (msg) => hub.command(msg), now, log });
   let sceneWatcher = null;
   const supervisorConfig = optional(supervisorFile, resolveSupervisorConfig);
@@ -410,7 +425,7 @@ export function createApp({
     savePlaylist(raw) {
       const config = asBadRequest(() => resolvePlaylist(raw));
       config.items = config.items.map((it) => ({ ...it, params: cleanParams(it.scene, it.params) }));
-      writeJsonAtomic(resolvePath(configDir, playlistFile), config);
+      writeJsonAtomic(savedPath('playlist.json'), config);
       playlistConfig = { value: config, error: null };
       playlist.setConfig(config);
       log.info('Pannello: playlist salvata');
@@ -419,7 +434,7 @@ export function createApp({
     async saveSchedule(raw) {
       const parsed = asBadRequest(() => resolveSchedule(raw));
       const next = pruneDates(parsed, localParts(now(), parsed.timezone).date);
-      writeJsonAtomic(resolvePath(configDir, scheduleFile), next);
+      writeJsonAtomic(savedPath('schedule.json'), next);
       schedule = { value: next, error: null };
       await opera.setSchedule(next);
       log.info('Pannello: orari salvati');

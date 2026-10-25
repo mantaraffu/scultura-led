@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canReadInternals, canReadSocket, isRendererRequest } from '../server/app.js';
 import { createFakeVx400 } from '../server/vx400/fake.js';
-import { withPanelApp, SCENE, until } from './helpers/panel-app.js';
+import { withPanelApp, SCENE, until, call as callPort } from './helpers/panel-app.js';
+
+const call2 = (port, path) => callPort(port, 'GET', path, { origin: null });
 
 test('pannello nel server: stato completo solo con la sessione', async () => {
   await withPanelApp({ scenes: { 'a.js': SCENE } }, async ({ call, login }) => {
@@ -194,8 +196,9 @@ test('tipi sbagliati: 400; parametri della prova ripuliti', async () => {
   });
 });
 
-test('salva la playlist: file scritto, applicata subito, parametri validati; contenuto sbagliato 400 e file invariato', async () => {
-  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE_PARAMS } }, async ({ call, login, renderer, configDir }) => {
+test('salva la playlist: file in data/ (config/ invariato), applicata subito, parametri validati; contenuto sbagliato 400 e file invariato', async () => {
+  const start = { items: [{ scene: 'a.js' }] };
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE_PARAMS }, playlist: start }, async ({ call, login, renderer, configDir, dataDir }) => {
     const r = await renderer();
     r.ws.send(JSON.stringify({ type: 'catalog', scenes: [{ file: 'b.js', params: { s: { min: 0, max: 1, default: 0.5 } } }] }));
     const cookie = await login();
@@ -204,21 +207,23 @@ test('salva la playlist: file scritto, applicata subito, parametri validati; con
       cookie, body: { defaultMinutes: 5, items: [{ scene: 'b.js', minutes: 2, params: { s: 9, z: 1 } }, { scene: 'a.js', enabled: false }] },
     });
     assert.equal(saved.status, 200);
-    const file = JSON.parse(readFileSync(join(configDir, 'playlist.json'), 'utf8'));
+    assert.deepEqual(JSON.parse(readFileSync(join(configDir, 'playlist.json'), 'utf8')), start);
+    const file = JSON.parse(readFileSync(join(dataDir, 'playlist.json'), 'utf8'));
     assert.deepEqual(file.items[0], { scene: 'b.js', minutes: 2, params: { s: 1 }, enabled: true });
     assert.equal(file.items[1].enabled, false);
     await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'b.js' && m.params.s === 1));
     const bad = await call('PUT', '/api/panel/playlist', { cookie, body: { items: [{ scene: 'a' }] } });
     assert.equal(bad.status, 400);
     assert.match(bad.json.error, /voce 1: scene/);
-    assert.deepEqual(JSON.parse(readFileSync(join(configDir, 'playlist.json'), 'utf8')), file);
+    assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'playlist.json'), 'utf8')), file);
     r.ws.close();
   });
 });
 
-test('salva gli orari: nuovo formato su file, applicati subito, date vecchie tolte; contenuto sbagliato 400', async () => {
+test('salva gli orari: file in data/ (config/ invariato), applicati subito, date vecchie tolte; contenuto sbagliato 400', async () => {
   const now = Date.parse('2026-10-25T10:00:00Z');
-  await withPanelApp({ now: () => now }, async ({ call, login, configDir }) => {
+  const start = { timezone: 'UTC', programs: { Normale: [{ from: '00:00', brightness: 0.5 }] }, default: 'Normale' };
+  await withPanelApp({ now: () => now, schedule: start }, async ({ call, login, configDir, dataDir }) => {
     const cookie = await login();
     const body = {
       timezone: 'UTC', latitude: 40.7259, longitude: 8.5557,
@@ -230,13 +235,14 @@ test('salva gli orari: nuovo formato su file, applicati subito, date vecchie tol
     assert.equal(saved.status, 200);
     assert.deepEqual(Object.keys(saved.json.schedule.dates), ['2026-12-31']);
     assert.equal(saved.json.opera.program, 'Evento'); // 25/10/2026 è domenica
-    const file = JSON.parse(readFileSync(join(configDir, 'schedule.json'), 'utf8'));
+    assert.deepEqual(JSON.parse(readFileSync(join(configDir, 'schedule.json'), 'utf8')), start);
+    const file = JSON.parse(readFileSync(join(dataDir, 'schedule.json'), 'utf8'));
     assert.deepEqual(file.weekdays, { sun: 'Evento' });
     assert.equal((await call('GET', '/api/status')).json.display.brightness, 1);
     const bad = await call('PUT', '/api/panel/schedule', { cookie, body: { ...body, default: 'Boh' } });
     assert.equal(bad.status, 400);
     assert.match(bad.json.error, /default: programma "Boh" inesistente/);
-    assert.deepEqual(JSON.parse(readFileSync(join(configDir, 'schedule.json'), 'utf8')), file);
+    assert.deepEqual(JSON.parse(readFileSync(join(dataDir, 'schedule.json'), 'utf8')), file);
   });
 });
 
@@ -316,5 +322,50 @@ test('cambio password: si chiude il WebSocket delle altre sessioni, resta quello
     await until(() => a.got.length >= n + 2);
     assert.equal(a.ws.readyState, WebSocket.OPEN);
     a.ws.close();
+  });
+});
+
+test('dopo un riavvio valgono playlist e orari salvati dal pannello (data/), non quelli di config/', async () => {
+  const now = Date.parse('2026-10-25T10:00:00Z');
+  const schedule = { timezone: 'UTC', programs: { Normale: [{ from: '00:00', brightness: 0.5 }] }, default: 'Normale' };
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE }, playlist: { items: [{ scene: 'a.js' }] }, schedule, now: () => now }, async ({ call, login, makeApp }) => {
+    const cookie = await login();
+    assert.equal((await call('PUT', '/api/panel/playlist', { cookie, body: { items: [{ scene: 'b.js' }] } })).status, 200);
+    const saved = { ...schedule, programs: { Normale: [{ from: '00:00', brightness: 0.7 }] } };
+    assert.equal((await call('PUT', '/api/panel/schedule', { cookie, body: saved })).status, 200);
+    const again = makeApp();
+    try {
+      const { port } = await again.start();
+      const { json } = await call2(port, '/api/status');
+      assert.equal(json.playlist.scene, 'b.js');
+      assert.equal(json.playlist.error, null);
+      assert.equal(json.display.brightness, 0.7);
+      assert.equal(json.schedule.error, null);
+    } finally {
+      await again.stop();
+    }
+  });
+});
+
+test('copia in data/ non valida: avviso, valgono i file di config/, errore nello stato', async () => {
+  const now = Date.parse('2026-10-25T10:00:00Z');
+  const schedule = { timezone: 'UTC', programs: { Normale: [{ from: '00:00', brightness: 0.5 }] }, default: 'Normale' };
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE }, playlist: { items: [{ scene: 'b.js' }] }, schedule, now: () => now }, async ({ dataDir, makeApp }) => {
+    writeFileSync(join(dataDir, 'playlist.json'), '{ rotto');
+    writeFileSync(join(dataDir, 'schedule.json'), JSON.stringify({ programs: {}, default: 'Boh' }));
+    const warnings = [];
+    const again = makeApp({ log: { info() {}, warn: (m) => warnings.push(m), error() {} } });
+    try {
+      const { port } = await again.start();
+      const { json } = await call2(port, '/api/status');
+      assert.equal(json.playlist.scene, 'b.js');
+      assert.match(json.playlist.error, /JSON|Expected|property/);
+      assert.equal(json.display.brightness, 0.5);
+      assert.match(json.schedule.error, /Boh|programm/);
+      assert.ok(warnings.some((w) => /playlist\.json/.test(w)));
+      assert.ok(warnings.some((w) => /schedule\.json/.test(w)));
+    } finally {
+      await again.stop();
+    }
   });
 });

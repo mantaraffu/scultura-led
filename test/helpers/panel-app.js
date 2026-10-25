@@ -65,7 +65,9 @@ export async function withPanelApp({ scenes = {}, playlist, schedule, panel, vx4
   if (panel) writeFileSync(join(configDir, 'panel.json'), JSON.stringify(panel));
   if (admin) await writeAdmin(join(configDir, 'admin.json'), PASSWORD);
   for (const [name, code] of Object.entries(scenes)) writeFileSync(join(scenesDir, name), code);
-  const app = createApp({ configDir, dataDir: join(root, 'data'), rootDir: repo, scenesDir, port: 0, log: quiet, ...options });
+  // Un'altra istanza sulle stesse cartelle (come dopo un riavvio): il test la avvia e la ferma.
+  const makeApp = (extra = {}) => createApp({ configDir, dataDir: join(root, 'data'), rootDir: repo, scenesDir, port: 0, log: quiet, ...options, ...extra });
+  const app = makeApp();
   try {
     const { port } = await app.start();
     const login = async () => {
@@ -80,7 +82,7 @@ export async function withPanelApp({ scenes = {}, playlist, schedule, panel, vx4
       await until(() => received.length > 0);
       return { ws, received, commands: () => received.filter((m) => m.type === 'command') };
     };
-    await fn({ port, root, configDir, login, renderer, call: (method, path, opts) => call(port, method, path, opts) });
+    await fn({ port, root, configDir, dataDir: join(root, 'data'), makeApp, login, renderer, call: (method, path, opts) => call(port, method, path, opts) });
   } finally {
     await app.stop();
     rmSync(root, { recursive: true, force: true });
