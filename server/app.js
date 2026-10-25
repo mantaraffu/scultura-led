@@ -9,6 +9,8 @@ import { resolveLayout } from '../shared/layout.js';
 import { serveStatic } from './static.js';
 import { createVx400 } from './vx400/driver.js';
 import { createDisplay } from './display.js';
+import { resolveSchedule } from './scheduler/schedule.js';
+import { createDayScheduler } from './scheduler/day.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
@@ -49,23 +51,27 @@ function readBody(req, limit = 64 * 1024) {
 export function createApp({
   configDir, dataDir, rootDir = join(configDir, '..'), sourcesFile = 'sources.json',
   vx400File = 'vx400.json', vx400Options = {},
+  scheduleFile = 'schedule.json', scheduleTickMs = 30000,
   port = 8080, now = () => Date.now(), log = console,
 }) {
   const metrics = readJson(join(configDir, 'metrics.json'));
   const entries = readJson(join(configDir, sourcesFile)).sources.filter((s) => s.enabled);
   const staleAfterMinutes = Object.fromEntries(entries.map((s) => [s.type, s.staleAfterMinutes]));
 
-  // Un layout sbagliato non deve impedire l'avvio: valori predefiniti e avviso nello stato.
-  let layout;
-  let layoutError = null;
-  try {
-    const file = join(configDir, 'layout.json');
-    layout = resolveLayout(existsSync(file) ? readJson(file) : {});
-  } catch (err) {
-    layoutError = err.message;
-    log.warn(`layout.json non valido, uso i valori predefiniti: ${err.message}`);
-    layout = resolveLayout({});
+  // File di configurazione facoltativo: se manca valgono i predefiniti; se è sbagliato si avvisa
+  // e si usano i predefiniti, così un errore di battitura non spegne l'opera.
+  function optional(file, resolve) {
+    const path = join(configDir, file);
+    try {
+      return { value: resolve(existsSync(path) ? readJson(path) : {}), error: null };
+    } catch (err) {
+      log.warn(`${file} non valido, uso i valori predefiniti: ${err.message}`);
+      return { value: resolve({}), error: err.message };
+    }
   }
+
+  const { value: layout, error: layoutError } = optional('layout.json', resolveLayout);
+  const schedule = optional(scheduleFile, resolveSchedule);
 
   // VX400: senza file o con enabled false il renderer fa da sé luminosità e blackout.
   const vx400Path = join(configDir, vx400File);
@@ -147,6 +153,7 @@ export function createApp({
       return send(200, {
         sources: statuses(), clients: hub.clients(), renderers: hub.renderers(), renderer, layoutError,
         vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(), soft: display.soft(),
+        schedule: { ...daySchedule.status(), error: schedule.error },
       });
     }
     if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
@@ -220,6 +227,15 @@ export function createApp({
   }
   const display = createDisplay({ vx400, broadcast: (msg) => hub.command(msg) });
 
+  const daySchedule = createDayScheduler({
+    schedule: schedule.value,
+    // Il blackout lascia la luminosità com'è: la fascia successiva la reimposta.
+    apply: (state) => display.set(state.blackout ? { blackout: true } : { brightness: state.brightness, blackout: false }),
+    now,
+    tickMs: scheduleTickMs,
+    log,
+  });
+
   function ingest(readings) {
     const fresh = store.add(readings);
     if (fresh.length > 0) hub.broadcast({ type: 'reading', readings: fresh });
@@ -256,13 +272,17 @@ export function createApp({
     ingest,
     async start() {
       await new Promise((resolve) => server.listen(port, resolve));
-      await Promise.all(runners.map((r) => r.start()));
+      // Prima del VX400: un riavvio alle 03:00 non deve riaccendere l'opera nemmeno per un attimo.
+      await daySchedule.applyNow();
+      daySchedule.start();
       vx400?.start();
+      await Promise.all(runners.map((r) => r.start()));
       const actual = server.address().port;
       log.info(`Server in ascolto sulla porta ${actual}`);
       return { port: actual };
     },
     async stop() {
+      daySchedule.stop();
       vx400?.stop();
       runners.forEach((r) => r.stop());
       await hub.close();
