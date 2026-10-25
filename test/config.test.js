@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolveSchedule } from '../server/scheduler/schedule.js';
+import { resolvePlaylist } from '../server/scheduler/playlist.js';
 
 const read = (f) => JSON.parse(readFileSync(new URL(`../config/${f}`, import.meta.url), 'utf8'));
 
@@ -22,4 +23,8 @@ test('schedule.json è valido', () => {
   const s = resolveSchedule(read('schedule.json'));
   assert.equal(s.timezone, 'Europe/Rome');
   assert.ok(s.bands.some((b) => b.blackout));
+});
+
+test('playlist.json è valido', () => {
+  assert.equal(resolvePlaylist(read('playlist.json')).defaultMinutes, 5);
 });
