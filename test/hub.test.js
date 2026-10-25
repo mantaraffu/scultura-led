@@ -136,3 +136,17 @@ test('catalogo delle scene: accettato solo dal renderer', async () => {
     await h.stop();
   }
 });
+
+test('client non ammesso (canRead false): chiuso con 1008; il renderer resta ammesso', async () => {
+  const h = await setup({ getSnapshot: () => ({ readings: [] }), canRead: () => false, isRenderer: (req) => req.url.includes('role=renderer') });
+  try {
+    const ws = new WebSocket(h.url);
+    const code = await new Promise((resolve) => ws.once('close', (c) => resolve(c)));
+    assert.equal(code, 1008);
+    const r = new WebSocket(`${h.url}?role=renderer`);
+    assert.equal((await nextMessage(r)).type, 'snapshot');
+    r.close();
+  } finally {
+    await h.stop();
+  }
+});

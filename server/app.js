@@ -9,19 +9,23 @@ import { resolveLayout } from '../shared/layout.js';
 import { serveStatic } from './static.js';
 import { createVx400 } from './vx400/driver.js';
 import { createDisplay } from './display.js';
-import { resolveSchedule } from './scheduler/schedule.js';
+import { resolveSchedule, dayView } from './scheduler/schedule.js';
 import { createManualState } from './manual.js';
 import { createOpera } from './opera.js';
 import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
 import { watchScenes } from './scenes-watch.js';
 import { sanitizeCatalog } from './catalog.js';
 import { createSupervisor, resolveSupervisorConfig } from './supervisor/supervisor.js';
+import { readBody } from './http.js';
+import { createSessions, createLimiter } from './panel/auth.js';
+import { createPanelRoutes, resolvePanelConfig, sessionToken } from './panel/routes.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 const COMMANDS = new Set(['scene', 'params', 'softBrightness', 'softBlackout', 'testPattern', 'reload']);
 const LOCAL = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const JPEG = 'data:image/jpeg;base64,';
+const INTERNAL = new Set(['/api/data', '/api/status', '/api/scenes', '/api/thumbnail']);
 
 export const isLocalAddress = (address) => LOCAL.has(address);
 
@@ -35,23 +39,12 @@ export function isRendererRequest(req) {
   return origin === undefined || origin === `http://${req.headers.host}`;
 }
 
-const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
-
-function readBody(req, limit = 64 * 1024) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > limit) {
-        reject(new Error('corpo troppo grande'));
-        req.destroy();
-      } else chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
+// Letture interne (dati, stato, miniatura, WebSocket in lettura): da questo computer o con la sessione del pannello.
+export function canReadInternals(req, sessions) {
+  return isLocalAddress(req.socket?.remoteAddress) || sessions.check(sessionToken(req)) !== null;
 }
+
+const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
 
 export function createApp({
   configDir, dataDir, rootDir = join(configDir, '..'), sourcesFile = 'sources.json',
@@ -59,6 +52,7 @@ export function createApp({
   scheduleFile = 'schedule.json', scheduleTickMs = 30000,
   playlistFile = 'playlist.json', scenesDir: scenesDirOption = null,
   supervisorFile = 'supervisor.json', supervisorOptions = {},
+  adminFile = 'admin.json', panelFile = 'panel.json',
   port = 8080, now = () => Date.now(), log = console, sourceFactory = createSource,
 }) {
   const metrics = readJson(join(configDir, 'metrics.json'));
@@ -113,8 +107,13 @@ export function createApp({
   mkdirSync(dataDir, { recursive: true });
   const store = createStore({ path: join(dataDir, 'store.db'), metrics, staleAfterMinutes, now });
 
+  const sessions = createSessions({ file: join(dataDir, 'sessions.json'), now, log });
+  const limiter = createLimiter({ now });
+  const panelConfig = optional(panelFile, resolvePanelConfig);
+
   let renderer = null;
   let thumbnail = null;
+  let thumbnailAt = null;
   let catalog = []; // scene come le ha caricate il renderer (nome, autore, parametri)
 
   function onHeartbeat(msg) {
@@ -135,7 +134,10 @@ export function createApp({
     };
     if (typeof msg.thumbnail === 'string' && msg.thumbnail.startsWith(JPEG)) {
       const buf = Buffer.from(msg.thumbnail.slice(JPEG.length), 'base64');
-      if (buf.length > 0 && buf.length <= 512 * 1024) thumbnail = buf;
+      if (buf.length > 0 && buf.length <= 512 * 1024) {
+        thumbnail = buf;
+        thumbnailAt = new Date(now()).toISOString();
+      }
     }
     supervisor?.beat(msg);
   }
@@ -160,6 +162,8 @@ export function createApp({
       res.end(JSON.stringify(body));
     };
     const { pathname } = new URL(req.url, 'http://localhost');
+    if (await panel.handle(req, res, pathname)) return;
+    if (req.method === 'GET' && INTERNAL.has(pathname) && !canReadInternals(req, sessions)) return send(401, { error: 'accesso richiesto' });
     if (req.method === 'GET' && pathname === '/') {
       res.writeHead(302, { location: '/renderer/' });
       return res.end();
@@ -243,6 +247,7 @@ export function createApp({
     onHeartbeat,
     onCatalog: (scenes) => { catalog = sanitizeCatalog(scenes); },
     isRenderer: rendererAllowed,
+    canRead: (req) => canReadInternals(req, sessions),
     getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), scene: playlist.current(), readings: store.rows() }),
   });
 
@@ -274,6 +279,38 @@ export function createApp({
   let sceneWatcher = null;
   const supervisorConfig = optional(supervisorFile, resolveSupervisorConfig);
   let supervisor = null;
+
+  // Tutto quello che serve alle schede del pannello (spec del pannello §5).
+  function panelState() {
+    return {
+      generatedAt: new Date(now()).toISOString(),
+      opera: opera.status(),
+      today: dayView(opera.schedule(), now()),
+      schedule: { config: opera.schedule(), error: schedule.error },
+      playlist: { config: playlistConfig.value, status: playlist.status(), error: playlistConfig.error },
+      scenes: sceneCatalog(),
+      renderer,
+      thumbnailAt,
+      vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false },
+      soft: display.soft(),
+      supervisor: supervisor ? supervisor.status() : { enabled: false, error: supervisorConfig.error },
+      sources: statuses(),
+      events: typeof log.events === 'function' ? log.events() : [],
+    };
+  }
+
+  const actions = {}; // azioni del pannello (task successivi)
+  const panel = createPanelRoutes({
+    adminFile: resolvePath(configDir, adminFile),
+    sessions,
+    limiter,
+    secureCookies: panelConfig.value.secureCookies,
+    actions,
+    getState: panelState,
+    getThumbnail: () => thumbnail,
+    now,
+    log,
+  });
 
   function ingest(readings) {
     const fresh = store.add(readings);

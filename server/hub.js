@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 
 export function createHub({
-  server, path = '/ws', getSnapshot, onHeartbeat = () => {}, onCatalog = () => {}, isRenderer = () => false, log = { warn() {} },
+  server, path = '/ws', getSnapshot, onHeartbeat = () => {}, onCatalog = () => {}, isRenderer = () => false, canRead = () => true, log = { warn() {} },
 }) {
   const wss = new WebSocketServer({ server, path, maxPayload: 2 * 1024 * 1024 });
   // Il WebSocketServer ripete gli errori del server HTTP (es. porta occupata): senza listener il processo cadrebbe.
@@ -17,6 +17,19 @@ export function createHub({
       renderer = isRenderer(req) === true;
     } catch (err) {
       log.warn(`Riconoscimento del renderer non riuscito: ${err.message}`);
+    }
+    // Gli altri client leggono soltanto, e solo se ammessi (da questo computer o con la sessione del pannello).
+    if (!renderer) {
+      let allowed = false;
+      try {
+        allowed = canRead(req) === true;
+      } catch (err) {
+        log.warn(`Controllo dell'accesso non riuscito: ${err.message}`);
+      }
+      if (!allowed) {
+        ws.close(1008, 'accesso richiesto');
+        return;
+      }
     }
     if (renderer) {
       renderers.add(ws);
