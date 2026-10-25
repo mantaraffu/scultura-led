@@ -119,8 +119,8 @@ test('orologio indietro di un\'ora: il silenzio si nota dopo 10 s, non dopo un\'
   w.chromeStarted(0);
   healthy(w, S, 100 * S);
   const j = 100 * S - 60 * MIN;
-  w.beat(good, j);
-  assert.equal(w.tick(j + 9 * S), null);
+  assert.equal(w.tick(j + 1 * S), null); // il tick vede il salto e sposta i tempi
+  assert.equal(w.tick(j + 10 * S), null);
   assert.equal(act(w.tick(j + 11 * S)), 'reload');
 });
 
@@ -131,6 +131,15 @@ test('orologio indietro: i riavvii prima del salto non portano a un falso riavvi
   const j = 3 * S - 60 * MIN;
   w.tick(j); // il tick di ogni secondo vede il salto
   assert.equal(act(w.crashed(j + 11 * MIN)), 'restart');
+});
+
+test('orologio indietro: i riavvii recenti restano contati dopo lo spostamento', () => {
+  const w = createWatchdog();
+  w.chromeStarted(0);
+  for (const t of [1, 2, 3]) assert.equal(act(w.crashed(t * S)), 'restart');
+  const j = 3 * S - 60 * MIN;
+  w.tick(j);
+  assert.equal(act(w.crashed(j + 1 * MIN)), 'reboot');
 });
 
 test('lastReboot nel futuro (orologio sbagliato) viene riportato a t', () => {
