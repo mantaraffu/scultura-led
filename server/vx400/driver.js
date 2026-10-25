@@ -4,7 +4,7 @@ import { commands, levelOf } from './protocol.js';
 // Tiene il VX400 allineato allo stato voluto: lo riapplica per intero a ogni connessione (il controller
 // non permette di rileggerlo), lo controlla con un ping e si riconnette con attesa crescente.
 export function createVx400({
-  host, port = 5200, timeoutMs = 2000, pingMs = 30000, retryMs = 1000, maxRetryMs = 60000,
+  host, port = 5200, timeoutMs = 2000, pingMs = 30000, retryMs = 1000, maxRetryMs = 60000, reapplyEvery = 10,
   connect = connectVx400, now = () => Date.now(), log = console, onChange = () => {},
 }) {
   const desired = { brightness: 1, mode: 'normal' };
@@ -15,6 +15,7 @@ export function createVx400({
   let wait = retryMs;
   let retryTimer = null;
   let pingTimer = null;
+  let pings = 0;
 
   function ok() {
     state.lastAck = new Date(now()).toISOString();
@@ -25,7 +26,8 @@ export function createVx400({
   function fail(err) {
     state.lastError = err.message;
     state.failures++;
-    log.warn(`VX400: ${err.message}`);
+    // I messaggi di client.js iniziano già con "VX400".
+    log.warn(err.message.startsWith('VX400') ? err.message : `VX400: ${err.message}`);
   }
 
   function setConnected(value) {
@@ -60,6 +62,16 @@ export function createVx400({
     setConnected(false);
   }
 
+  // Riscrive tutto lo stato voluto; se cambia mentre lo si scrive, si ripete.
+  async function reapply(c) {
+    let sent;
+    do {
+      sent = { ...desired };
+      await c.request(commands.brightness(levelOf(sent.brightness)));
+      await c.request(commands.display(sent.mode));
+    } while (sent.brightness !== desired.brightness || sent.mode !== desired.mode);
+  }
+
   async function open() {
     if (stopped) return;
     const gen = generation;
@@ -79,12 +91,7 @@ export function createVx400({
     c.onClose((err) => lost(c, err));
     try {
       const model = await c.request(commands.ping());
-      let sent;
-      do {
-        sent = { ...desired };
-        await c.request(commands.brightness(levelOf(sent.brightness)));
-        await c.request(commands.display(sent.mode));
-      } while (sent.brightness !== desired.brightness || sent.mode !== desired.mode);
+      await reapply(c);
       state.model = model.toString('hex');
     } catch (err) {
       lost(c, err);
@@ -93,6 +100,7 @@ export function createVx400({
     if (conn !== c) return;
     ok();
     wait = retryMs;
+    pings = 0;
     pingTimer = setInterval(ping, pingMs);
     setConnected(true);
   }
@@ -102,6 +110,8 @@ export function createVx400({
     if (!c) return;
     try {
       await c.request(commands.ping());
+      // Ogni reapplyEvery ping si riscrive tutto: corregge modifiche dal pannello frontale o da NovaLCT.
+      if (++pings % reapplyEvery === 0) await reapply(c);
       ok();
     } catch (err) {
       lost(c, err);

@@ -202,3 +202,61 @@ test('un onChange che lancia non ferma la riconnessione', async () => {
     await done();
   }
 });
+
+test('ogni reapplyEvery ping riscrive luminosità e modalità (modifiche dal pannello frontale)', async () => {
+  const { fake, vx, done } = await setup({ pingMs: 40, reapplyEvery: 2 });
+  try {
+    vx.start();
+    await until(() => vx.status().connected);
+    await vx.setBrightness(0.5);
+    // Qualcuno cambia luminosità e modalità dal pannello frontale.
+    fake.state.brightness = 10;
+    fake.state.mode = 'freeze';
+    await until(() => fake.state.brightness === 128 && fake.state.mode === 'normal');
+  } finally {
+    await done();
+  }
+});
+
+test('failures: un fallimento per tentativo, messaggi con un solo "VX400:"', async () => {
+  let attempts = 0;
+  const warnings = [];
+  const { vx, done } = await setup({
+    retryMs: 10,
+    maxRetryMs: 10,
+    log: { info() {}, warn: (m) => warnings.push(m) },
+    connect: async () => {
+      attempts++;
+      throw new Error('VX400 127.0.0.1:5200: connect ECONNREFUSED');
+    },
+  });
+  try {
+    vx.start();
+    await until(() => attempts >= 4);
+    vx.stop();
+    await wait(30);
+    assert.equal(vx.status().failures, attempts);
+    assert.ok(warnings.length > 0);
+    for (const w of warnings) assert.doesNotMatch(w, /VX400:? VX400/);
+  } finally {
+    await done();
+  }
+});
+
+test('un timeout dà un solo fallimento e un solo avviso', async () => {
+  const warnings = [];
+  const { fake, vx, done } = await setup({ retryMs: 5000, log: { info() {}, warn: (m) => warnings.push(m) } });
+  try {
+    vx.start();
+    await until(() => vx.status().connected);
+    fake.set({ silent: true });
+    await vx.setBrightness(0.3);
+    await until(() => !vx.status().connected);
+    await wait(50);
+    assert.equal(vx.status().failures, 1);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /^VX400: nessuna risposta/);
+  } finally {
+    await done();
+  }
+});
