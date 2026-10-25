@@ -9,7 +9,7 @@ import { resolveLayout } from '../shared/layout.js';
 import { serveStatic } from './static.js';
 import { createVx400 } from './vx400/driver.js';
 import { createDisplay } from './display.js';
-import { resolveSchedule, dayView } from './scheduler/schedule.js';
+import { resolveSchedule, dayView, pruneDates, localParts } from './scheduler/schedule.js';
 import { createManualState } from './manual.js';
 import { createOpera } from './opera.js';
 import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
@@ -17,6 +17,7 @@ import { watchScenes } from './scenes-watch.js';
 import { sanitizeCatalog } from './catalog.js';
 import { createSupervisor, resolveSupervisorConfig } from './supervisor/supervisor.js';
 import { HttpError, readBody } from './http.js';
+import { writeJsonAtomic } from './files.js';
 import { resolveParams } from '../shared/params.js';
 import { patterns } from '../renderer/testpatterns.js';
 import { createSessions, createLimiter } from './panel/auth.js';
@@ -79,7 +80,7 @@ export function createApp({
   }
 
   const { value: layout, error: layoutError } = optional('layout.json', resolveLayout);
-  const schedule = optional(scheduleFile, resolveSchedule);
+  let schedule = optional(scheduleFile, resolveSchedule);
 
   // VX400: senza file o con enabled false il renderer fa da sé luminosità e blackout.
   const vx400Path = join(configDir, vx400File);
@@ -280,7 +281,7 @@ export function createApp({
     log,
   });
 
-  const playlistConfig = optional(playlistFile, resolvePlaylist);
+  let playlistConfig = optional(playlistFile, resolvePlaylist);
   const playlist = createPlaylist({ config: playlistConfig.value, listScenes, send: (msg) => hub.command(msg), now, log });
   let sceneWatcher = null;
   const supervisorConfig = optional(supervisorFile, resolveSupervisorConfig);
@@ -380,6 +381,24 @@ export function createApp({
         return { ok: true, applied: await vx400.testPattern(pattern) };
       }
       throw new HttpError(400, 'source: "app" o "vx400"');
+    },
+    savePlaylist(raw) {
+      const config = asBadRequest(() => resolvePlaylist(raw));
+      config.items = config.items.map((it) => ({ ...it, params: cleanParams(it.scene, it.params) }));
+      writeJsonAtomic(resolvePath(configDir, playlistFile), config);
+      playlistConfig = { value: config, error: null };
+      playlist.setConfig(config);
+      log.info('Pannello: playlist salvata');
+      return { ok: true, playlist: config };
+    },
+    async saveSchedule(raw) {
+      const parsed = asBadRequest(() => resolveSchedule(raw));
+      const next = pruneDates(parsed, localParts(now(), parsed.timezone).date);
+      writeJsonAtomic(resolvePath(configDir, scheduleFile), next);
+      schedule = { value: next, error: null };
+      await opera.setSchedule(next);
+      log.info('Pannello: orari salvati');
+      return { ok: true, schedule: next, opera: opera.status() };
     },
   };
   const panel = createPanelRoutes({

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { canReadInternals, isRendererRequest } from '../server/app.js';
 import { createFakeVx400 } from '../server/vx400/fake.js';
 import { withPanelApp, SCENE, until } from './helpers/panel-app.js';
@@ -170,5 +172,51 @@ test('tipi sbagliati: 400; parametri della prova ripuliti', async () => {
     assert.equal((await post('/api/panel/trial', { scene: 'c.js', params: [1, 2] })).status, 200);
     await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'c.js' && Object.keys(m.params).length === 0));
     r.ws.close();
+  });
+});
+
+test('salva la playlist: file scritto, applicata subito, parametri validati; contenuto sbagliato 400 e file invariato', async () => {
+  await withPanelApp({ scenes: { 'a.js': SCENE, 'b.js': SCENE_PARAMS } }, async ({ call, login, renderer, configDir }) => {
+    const r = await renderer();
+    r.ws.send(JSON.stringify({ type: 'catalog', scenes: [{ file: 'b.js', params: { s: { min: 0, max: 1, default: 0.5 } } }] }));
+    const cookie = await login();
+    await until(async () => (await call('GET', '/api/panel/state', { cookie })).json.scenes[1].params.s);
+    const saved = await call('PUT', '/api/panel/playlist', {
+      cookie, body: { defaultMinutes: 5, items: [{ scene: 'b.js', minutes: 2, params: { s: 9, z: 1 } }, { scene: 'a.js', enabled: false }] },
+    });
+    assert.equal(saved.status, 200);
+    const file = JSON.parse(readFileSync(join(configDir, 'playlist.json'), 'utf8'));
+    assert.deepEqual(file.items[0], { scene: 'b.js', minutes: 2, params: { s: 1 }, enabled: true });
+    assert.equal(file.items[1].enabled, false);
+    await until(() => r.commands().some((m) => m.command === 'scene' && m.name === 'b.js' && m.params.s === 1));
+    const bad = await call('PUT', '/api/panel/playlist', { cookie, body: { items: [{ scene: 'a' }] } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /voce 1: scene/);
+    assert.deepEqual(JSON.parse(readFileSync(join(configDir, 'playlist.json'), 'utf8')), file);
+    r.ws.close();
+  });
+});
+
+test('salva gli orari: nuovo formato su file, applicati subito, date vecchie tolte; contenuto sbagliato 400', async () => {
+  const now = Date.parse('2026-10-25T10:00:00Z');
+  await withPanelApp({ now: () => now }, async ({ call, login, configDir }) => {
+    const cookie = await login();
+    const body = {
+      timezone: 'UTC', latitude: 40.7259, longitude: 8.5557,
+      programs: { Normale: [{ from: '00:00', brightness: 0.6 }], Evento: [{ from: '00:00', brightness: 1 }] },
+      default: 'Normale', weekdays: { sun: 'Evento' }, dates: { '2026-10-01': 'Evento', '2026-12-31': 'Evento' },
+      restartChromeAt: '04:00',
+    };
+    const saved = await call('PUT', '/api/panel/schedule', { cookie, body });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(Object.keys(saved.json.schedule.dates), ['2026-12-31']);
+    assert.equal(saved.json.opera.program, 'Evento'); // 25/10/2026 è domenica
+    const file = JSON.parse(readFileSync(join(configDir, 'schedule.json'), 'utf8'));
+    assert.deepEqual(file.weekdays, { sun: 'Evento' });
+    assert.equal((await call('GET', '/api/status')).json.display.brightness, 1);
+    const bad = await call('PUT', '/api/panel/schedule', { cookie, body: { ...body, default: 'Boh' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /default: programma "Boh" inesistente/);
+    assert.deepEqual(JSON.parse(readFileSync(join(configDir, 'schedule.json'), 'utf8')), file);
   });
 });
