@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,4 +36,35 @@ test('setup-macos.sh --dry-run elenca i passi senza eseguirli', () => {
     assert.ok(r.stdout.includes(line), line);
   }
   assert.ok(bash('ops/setup-macos.sh', '--dry-run', 'prova').stdout.includes('prova ALL=(root) NOPASSWD: /sbin/shutdown -r now'));
+});
+
+test('setup-macos.sh: --dry-run in qualunque posizione; argomenti in più o sconosciuti → uscita 2', () => {
+  const after = bash('ops/setup-macos.sh', 'scultura', '--dry-run');
+  assert.equal(after.status, 0, after.stderr);
+  assert.ok(after.stdout.includes('scultura ALL=(root) NOPASSWD: /sbin/shutdown -r now'));
+  assert.equal(after.stdout.includes('+ '), false); // nessun comando eseguito, solo stampati
+  for (const args of [['--dry-run', 'a', 'b'], ['--dry-run', '--forza'], ['--dry-run', '-x', 'scultura']]) {
+    const r = bash('ops/setup-macos.sh', ...args);
+    assert.equal(r.status, 2, args.join(' '));
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+});
+
+test('setup-macos.sh: nome utente non valido rifiutato (ALL, %admin, ...)', () => {
+  for (const name of ['ALL', '%admin', 'a b', 'root,ALL', '1utente', '']) {
+    const r = bash('ops/setup-macos.sh', '--dry-run', name);
+    assert.notEqual(r.status, 0, name);
+    assert.equal(r.stdout, '', name);
+    assert.match(r.stderr, /nome utente/, name);
+  }
+  assert.equal(bash('ops/setup-macos.sh', '--dry-run', 'utente_2-b').status, 0);
+});
+
+test('setup-macos.sh: preferenze utente con sudo -H; file temporaneo rimosso all\'uscita', () => {
+  const r = bash('ops/setup-macos.sh', '--dry-run');
+  assert.ok(r.stdout.includes('sudo -H -u scultura defaults -currentHost write com.apple.screensaver idleTime -int 0'));
+  assert.ok(r.stdout.includes('sudo -H -u scultura defaults write com.google.Keystone.Agent checkInterval 0'));
+  const script = readFileSync(join(repo, 'ops/setup-macos.sh'), 'utf8');
+  assert.match(script, /trap 'rm -f "\$TMP"' EXIT/);
+  assert.match(script, /id -u "\$USER_NAME"/);
 });
