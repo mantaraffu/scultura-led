@@ -12,6 +12,7 @@
     "cmd:dev": "PORT=8099 node server/tools/cmd.js",
     "vx400:fake": "node server/tools/vx400-fake.js",
     "vx400:check": "node server/tools/vx400-check.js",
+    "soak": "node server/tools/soak.js",
     "test": "node --test",
     "widata:check": "node server/tools/widata-check.js"
   },
