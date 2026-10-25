@@ -8,6 +8,7 @@ const data = createData();
 const thumb = Object.assign(document.createElement('canvas'), { width: 128, height: 224 });
 let engine = null;
 let display = null;
+let initialScene = null;
 let canvas = null;
 let socket = null;
 let layoutKey = null;
@@ -47,6 +48,11 @@ function onSnapshot(snap) {
   data.load(snap);
   display = snap.display ?? null;
   applyDisplay();
+  initialScene = snap.scene ?? null;
+  // Server riavviato senza ricaricare la pagina: si torna alla scena che la playlist ha in corso.
+  if (engine && initialScene && !query.get('scene') && engine.state().scene !== initialScene.name) {
+    engine.show(initialScene.name, initialScene.params ?? {});
+  }
   const key = JSON.stringify(snap.layout ?? {});
   if (layoutKey === null) {
     layoutKey = key;
@@ -76,7 +82,10 @@ function start(layout) {
         .then((res) => res.json())
         .then(({ scenes }) => {
           engine.setScenes(scenes);
-          engine.show(query.get('scene') ?? scenes[0] ?? FALLBACK);
+          const wanted = query.get('scene');
+          if (wanted) engine.show(wanted);
+          else if (initialScene) engine.show(initialScene.name, initialScene.params ?? {});
+          else engine.show(scenes[0] ?? FALLBACK);
         })
         .catch(() => engine.show(FALLBACK));
       setInterval(beat, 1000);

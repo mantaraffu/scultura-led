@@ -11,6 +11,8 @@ import { createVx400 } from './vx400/driver.js';
 import { createDisplay } from './display.js';
 import { resolveSchedule } from './scheduler/schedule.js';
 import { createDayScheduler } from './scheduler/day.js';
+import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
+import { watchScenes } from './scenes-watch.js';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
@@ -52,6 +54,7 @@ export function createApp({
   configDir, dataDir, rootDir = join(configDir, '..'), sourcesFile = 'sources.json',
   vx400File = 'vx400.json', vx400Options = {},
   scheduleFile = 'schedule.json', scheduleTickMs = 30000,
+  playlistFile = 'playlist.json', scenesDir: scenesDirOption = null,
   port = 8080, now = () => Date.now(), log = console,
 }) {
   const metrics = readJson(join(configDir, 'metrics.json'));
@@ -94,7 +97,7 @@ export function createApp({
   }
   let vx400 = null;
 
-  const scenesDir = join(rootDir, 'scenes');
+  const scenesDir = scenesDirOption ?? join(rootDir, 'scenes');
   const mounts = {
     '/renderer/': join(rootDir, 'renderer'),
     '/shared/': join(rootDir, 'shared'),
@@ -154,6 +157,7 @@ export function createApp({
         sources: statuses(), clients: hub.clients(), renderers: hub.renderers(), renderer, layoutError,
         vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(), soft: display.soft(),
         schedule: { ...daySchedule.status(), error: schedule.error },
+        playlist: { ...playlist.status(), error: playlistConfig.error },
       });
     }
     if (req.method === 'GET' && pathname === '/api/scenes') return send(200, { scenes: listScenes() });
@@ -212,7 +216,7 @@ export function createApp({
     log,
     onHeartbeat,
     isRenderer: isRendererRequest,
-    getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), readings: store.rows() }),
+    getSnapshot: () => ({ metrics, staleAfterMinutes, layout, display: display.soft(), scene: playlist.current(), readings: store.rows() }),
   });
 
   if (vx400Config.enabled === true) {
@@ -235,6 +239,10 @@ export function createApp({
     tickMs: scheduleTickMs,
     log,
   });
+
+  const playlistConfig = optional(playlistFile, resolvePlaylist);
+  const playlist = createPlaylist({ config: playlistConfig.value, listScenes, send: (msg) => hub.command(msg), now, log });
+  let sceneWatcher = null;
 
   function ingest(readings) {
     const fresh = store.add(readings);
@@ -276,6 +284,16 @@ export function createApp({
       await daySchedule.applyNow();
       daySchedule.start();
       vx400?.start();
+      playlist.start();
+      // Una scena aggiunta o modificata si vede subito: la playlist rilegge la lista, il renderer ricarica.
+      sceneWatcher = watchScenes({
+        dir: scenesDir,
+        onChange: () => {
+          playlist.refresh();
+          hub.command({ type: 'command', command: 'reload' });
+        },
+        log,
+      });
       await Promise.all(runners.map((r) => r.start()));
       const actual = server.address().port;
       log.info(`Server in ascolto sulla porta ${actual}`);
@@ -283,6 +301,8 @@ export function createApp({
     },
     async stop() {
       daySchedule.stop();
+      playlist.stop();
+      sceneWatcher?.close();
       vx400?.stop();
       runners.forEach((r) => r.stop());
       await hub.close();
