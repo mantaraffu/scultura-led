@@ -119,3 +119,65 @@ test('file sbagliati: messaggi chiari', () => {
   bad({ items: [{ scene: 'a.js', params: [] }] }, /voce 1: params/);
   assert.deepEqual(resolvePlaylist({}), { defaultMinutes: 5, items: [] });
 });
+
+test('stop azzera la scena corrente: dopo un nuovo start il comando riparte', () => {
+  const { pl, sent, timers } = setup({}, ['a.js']);
+  pl.start();
+  pl.stop();
+  assert.equal(pl.current(), null);
+  assert.equal(pl.status().scene, null);
+  pl.start();
+  assert.equal(sent.length, 2);
+  assert.equal(timers.pending(), 1);
+});
+
+test('listScenes che lancia: nessuna eccezione, timer riarmato, poi riparte', () => {
+  const sent = [];
+  const warns = [];
+  const timers = fakeTimers();
+  let broken = true;
+  const pl = createPlaylist({
+    config: resolvePlaylist({}),
+    listScenes: () => {
+      if (broken) throw new Error('readdir');
+      return ['a.js'];
+    },
+    send: (m) => sent.push(m),
+    now: () => 0,
+    log: { warn: (m) => warns.push(m) },
+    ...timers,
+  });
+  pl.start();
+  assert.equal(timers.pending(), 1);
+  assert.equal(timers.last().ms, MIN);
+  assert.equal(warns.length >= 1, true);
+  broken = false;
+  timers.fire();
+  assert.deepEqual(sent.map((m) => m.name), ['a.js']);
+  assert.equal(timers.pending(), 1);
+});
+
+test('send che lancia: nessuna eccezione, timer armato, poi riparte', () => {
+  const sent = [];
+  const warns = [];
+  const timers = fakeTimers();
+  let broken = true;
+  const pl = createPlaylist({
+    config: resolvePlaylist({}),
+    listScenes: () => ['a.js', 'b.js'],
+    send: (m) => {
+      if (broken) throw new Error('giù');
+      sent.push(m);
+    },
+    now: () => 0,
+    log: { warn: (m) => warns.push(m) },
+    ...timers,
+  });
+  pl.start();
+  assert.equal(timers.pending(), 1);
+  assert.equal(warns.length, 1);
+  broken = false;
+  timers.fire();
+  assert.deepEqual(sent.map((m) => m.name), ['b.js']);
+  assert.equal(timers.pending(), 1);
+});

@@ -30,7 +30,13 @@ export function createPlaylist({
 
   // Voci che si possono suonare adesso; senza voci, tutte le scene in ordine alfabetico.
   function entries() {
-    const available = [...listScenes()].sort();
+    let available;
+    try {
+      available = [...listScenes()].sort();
+    } catch (err) {
+      log.warn(`Playlist: elenco scene non leggibile (${err.message})`);
+      return [];
+    }
     if (config.items.length === 0) return available.map((scene) => ({ scene, minutes: config.defaultMinutes, params: {} }));
     return config.items.filter((it) => available.includes(it.scene));
   }
@@ -49,7 +55,13 @@ export function createPlaylist({
     const t = now();
     current = { ...item, index, startedAt: t, endsAt: t + item.minutes * MIN };
     // Con una sola voce non si ricarica la stessa scena a ogni giro.
-    if (!(same && list.length === 1)) send({ type: 'command', command: 'scene', name: item.scene, params: item.params });
+    if (!(same && list.length === 1)) {
+      try {
+        send({ type: 'command', command: 'scene', name: item.scene, params: item.params });
+      } catch (err) {
+        log.warn(`Playlist: comando scena non inviato (${err.message})`);
+      }
+    }
     arm(item.minutes * MIN);
   }
 
@@ -75,6 +87,7 @@ export function createPlaylist({
       running = false;
       clearTimer(timer);
       timer = null;
+      current = null;
     },
     // I file di scenes/ sono cambiati: se la scena corrente non c'è più si passa subito alla successiva.
     refresh() {
