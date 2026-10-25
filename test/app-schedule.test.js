@@ -58,7 +58,8 @@ test('riavvio durante il blackout: il VX400 riceve blackout come prima modalità
       assert.equal(modes[0], 0x05);
       const status = await get('/api/status');
       assert.deepEqual(status.display, { brightness: 1, blackout: true });
-      assert.equal(status.schedule.blackout, true);
+      assert.equal(status.schedule.on, false);
+      assert.equal(status.schedule.origin, 'program');
       assert.equal(status.schedule.from, '00:00');
       assert.equal(status.schedule.error, null);
       assert.equal(typeof status.schedule.since, 'string');
@@ -87,4 +88,36 @@ test('cambio di fascia applicato; un comando manuale resta fino al cambio succes
     t = Date.parse('2026-01-01T12:01:00Z');
     await until(async () => (await get('/api/status')).display.brightness === 0.4);
   }, { now: () => t, scheduleTickMs: 20 });
+});
+
+test('blackout da npm run cmd: opera spenta a mano, resta dopo un riavvio del server', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'app-manual-'));
+  const configDir = join(root, 'config');
+  mkdirSync(configDir);
+  copyFileSync(join(repo, 'config', 'metrics.json'), join(configDir, 'metrics.json'));
+  writeFileSync(join(configDir, 'sources.json'), JSON.stringify({ sources: [] }));
+  const make = () => createApp({ configDir, dataDir: join(root, 'data'), rootDir: repo, port: 0, log: quiet });
+  try {
+    let app = make();
+    let { port } = await app.start();
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/command`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ command: 'blackout', value: true }),
+      });
+      assert.equal(res.status, 200);
+    } finally {
+      await app.stop();
+    }
+    app = make();
+    ({ port } = await app.start());
+    try {
+      const status = await (await fetch(`http://127.0.0.1:${port}/api/status`)).json();
+      assert.equal(status.schedule.origin, 'manual-off');
+      assert.deepEqual(status.display, { brightness: 1, blackout: true });
+    } finally {
+      await app.stop();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

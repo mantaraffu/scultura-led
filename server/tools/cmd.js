@@ -3,8 +3,8 @@
 //   npm run cmd -- testPattern columns      (off per toglierlo)
 //   npm run cmd -- softBrightness 0.5
 //   npm run cmd -- softBlackout on          (off per toglierlo)
-//   npm run cmd -- brightness 0.4          (luminosità dell'opera: VX400 o, se manca, renderer)
-//   npm run cmd -- blackout on             (off per toglierlo)
+//   npm run cmd -- brightness 0.4          (luminosità a mano fino al prossimo cambio degli orari)
+//   npm run cmd -- blackout on             (opera spenta a mano, anche dopo un riavvio; off per riaccendere)
 //   npm run cmd -- params '{"speed":1.5}'
 //   npm run cmd -- reload
 const [command, arg] = process.argv.slice(2);

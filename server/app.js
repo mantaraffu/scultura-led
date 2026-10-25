@@ -10,7 +10,8 @@ import { serveStatic } from './static.js';
 import { createVx400 } from './vx400/driver.js';
 import { createDisplay } from './display.js';
 import { resolveSchedule } from './scheduler/schedule.js';
-import { createDayScheduler } from './scheduler/day.js';
+import { createManualState } from './manual.js';
+import { createOpera } from './opera.js';
 import { resolvePlaylist, createPlaylist } from './scheduler/playlist.js';
 import { watchScenes } from './scenes-watch.js';
 import { createSupervisor, resolveSupervisorConfig } from './supervisor/supervisor.js';
@@ -160,7 +161,7 @@ export function createApp({
       return send(200, {
         sources: statuses(), clients: hub.clients(), renderers: hub.renderers(), renderer, layoutError,
         vx400: vx400 ? vx400.status() : vx400Error ? { enabled: false, error: vx400Error } : { enabled: false }, display: display.desired(), soft: display.soft(),
-        schedule: { ...daySchedule.status(), error: schedule.error },
+        schedule: { ...opera.status(), error: schedule.error },
         playlist: { ...playlist.status(), error: playlistConfig.error },
         supervisor: supervisor ? supervisor.status() : { enabled: false, error: supervisorConfig.error },
         events: typeof log.events === 'function' ? log.events() : [],
@@ -187,12 +188,14 @@ export function createApp({
         return send(400, { error: 'JSON non valido' });
       }
       if (msg?.command === 'brightness' || msg?.command === 'blackout') {
-        let result;
-        try {
-          result = await display.set({ [msg.command]: msg.value });
-        } catch (err) {
-          return send(400, { error: err.message });
+        const { value } = msg;
+        if (value === undefined) return send(400, { error: 'manca il valore' });
+        if (msg.command === 'brightness' && !(Number.isFinite(value) && value >= 0 && value <= 1)) {
+          return send(400, { error: 'brightness: numero da 0 a 1' });
         }
+        if (msg.command === 'blackout' && typeof value !== 'boolean') return send(400, { error: 'blackout: true o false' });
+        // blackout = interruttore "Opera spenta"; brightness = luminosità a mano fino al prossimo cambio.
+        const result = msg.command === 'blackout' ? await opera.setOff(value) : await opera.setBrightness(value);
         return send(200, { ok: true, applied: result.applied, display: display.desired(), vx400Connected: vx400?.status().connected ?? false });
       }
       if (!COMMANDS.has(msg?.command)) return send(400, { error: 'comando sconosciuto' });
@@ -237,10 +240,12 @@ export function createApp({
   }
   const display = createDisplay({ vx400, broadcast: (msg) => hub.command(msg) });
 
-  const daySchedule = createDayScheduler({
+  const manual = createManualState({ file: join(dataDir, 'manual.json'), now, log });
+  const opera = createOpera({
     schedule: schedule.value,
-    // Il blackout lascia la luminosità com'è: la fascia successiva la reimposta.
-    apply: (state) => display.set(state.blackout ? { blackout: true } : { brightness: state.brightness, blackout: false }),
+    manual,
+    // Spenta: la luminosità resta com'è, la riaccensione la reimposta.
+    apply: (e) => display.set(e.blackout ? { blackout: true } : { brightness: e.brightness, blackout: false }),
     now,
     tickMs: scheduleTickMs,
     log,
@@ -294,8 +299,8 @@ export function createApp({
       });
     });
     // Prima del VX400: un riavvio alle 03:00 non deve riaccendere l'opera nemmeno per un attimo.
-    await daySchedule.applyNow();
-    daySchedule.start();
+    await opera.applyNow();
+    opera.start();
     vx400?.start();
     playlist.start();
     // Una scena aggiunta o modificata si vede subito: la playlist rilegge la lista, il renderer ricarica.
@@ -343,7 +348,7 @@ export function createApp({
       stopping = true;
       await starting?.catch(() => {});
       await supervisor?.stop();
-      daySchedule.stop();
+      opera.stop();
       playlist.stop();
       sceneWatcher?.close();
       vx400?.stop();
