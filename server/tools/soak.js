@@ -1,7 +1,7 @@
 // Prova lunga: tanti cambi di scena di fila, controllando canvas, memoria JS, fps ed errori del renderer.
 //   npm run soak -- [cambi] [ms tra un cambio e l'altro]       (predefiniti: 1000 e 2000)
-// Serve il server avviato con il supervisore acceso (Chrome con la porta di debug):
-// con npm run dev, metti "enabled": true in config/supervisor.dev.json (senza fare commit).
+// Serve il server avviato con il supervisore acceso (Chrome in finestra, porta di debug 9223):
+// npm run dev:soak (come npm run dev, con config/supervisor.soak.json).
 import { pathToFileURL } from 'node:url';
 import { findPage, openSession } from '../supervisor/cdp.js';
 
@@ -27,6 +27,14 @@ export function verdict(samples) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Se la sessione DevTools è caduta, Chrome è stato chiuso (watchdog o riavvio notturno): lo si dice chiaro.
+export function failureMessage(err, session) {
+  if (session?.closed) return `Chrome è stato riavviato durante la prova (sessione DevTools caduta: ${err.message})`;
+  return err.message;
+}
+
+let session = null;
+
 async function main() {
   const [changes = 1000, intervalMs = 2000] = process.argv.slice(2).map(Number);
   const base = `http://127.0.0.1:${Number(process.env.PORT ?? 8099)}`;
@@ -35,7 +43,7 @@ async function main() {
   if (scenes.length < 2) throw new Error('servono almeno due scene in scenes/');
 
   const page = await findPage({ port: debugPort });
-  const session = await openSession(page.webSocketDebuggerUrl);
+  session = await openSession(page.webSocketDebuggerUrl);
   await session.call('Performance.enable');
 
   async function sample(n) {
@@ -79,7 +87,7 @@ async function main() {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((err) => {
-    console.error(`Prova lunga interrotta: ${err.message}`);
+    console.error(`Prova lunga interrotta: ${failureMessage(err, session)}`);
     process.exit(1);
   });
 }

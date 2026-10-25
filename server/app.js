@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { createStore } from './store/store.js';
 import { createSource } from './sources/index.js';
 import { createRunner } from './sources/runner.js';
@@ -65,8 +65,9 @@ export function createApp({
 
   // File di configurazione facoltativo: se manca valgono i predefiniti; se è sbagliato si avvisa
   // e si usano i predefiniti, così un errore di battitura non spegne l'opera.
+  // Nome relativo a config/ oppure percorso assoluto.
   function optional(file, resolve) {
-    const path = join(configDir, file);
+    const path = resolvePath(configDir, file);
     try {
       return { value: resolve(existsSync(path) ? readJson(path) : {}), error: null };
     } catch (err) {

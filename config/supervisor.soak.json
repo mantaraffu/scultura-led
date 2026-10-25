@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "kiosk": false,
+  "debugPort": 9223,
+  "reboot": false
+}

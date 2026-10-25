@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verdict } from '../../server/tools/soak.js';
+import { WebSocketServer } from 'ws';
+import { verdict, failureMessage } from '../../server/tools/soak.js';
+import { openSession } from '../../server/supervisor/cdp.js';
 
 const sample = (changes, o = {}) => ({ changes, canvases: 3, heapMB: 40, fps: 60, frameErrors: 0, errors: 0, ...o });
 
@@ -39,4 +41,19 @@ test('heartbeat vecchio: problema', () => {
 test('canvas non numerico: problema', () => {
   const { ok } = verdict([sample(0), sample(500, { canvases: undefined })]);
   assert.equal(ok, false);
+});
+
+test('sessione DevTools caduta durante la prova: si dice che Chrome è stato riavviato', async () => {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((r) => wss.once('listening', r));
+  try {
+    const connected = new Promise((r) => wss.once('connection', r));
+    const session = await openSession(`ws://127.0.0.1:${wss.address().port}/`);
+    (await connected).terminate(); // Chrome chiuso dal watchdog o dal riavvio notturno
+    const err = await session.call('Runtime.evaluate').catch((e) => e);
+    assert.match(failureMessage(err, session), /Chrome è stato riavviato durante la prova/);
+    assert.equal(failureMessage(new Error('servono almeno due scene in scenes/'), null), 'servono almeno due scene in scenes/');
+  } finally {
+    await new Promise((r) => wss.close(r));
+  }
 });

@@ -64,6 +64,10 @@ export function openSession(wsUrl, { timeoutMs = 5000 } = {}) {
           });
         },
         close: () => ws.close(),
+        // true se la connessione è caduta (es. Chrome chiuso o riavviato).
+        get closed() {
+          return ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED;
+        },
       });
     });
   });

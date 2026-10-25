@@ -30,7 +30,15 @@ test('playlist.json è valido', () => {
   assert.equal(resolvePlaylist(read('playlist.json')).defaultMinutes, 5);
 });
 
-test('supervisor.json acceso per il Mac mini, supervisor.dev.json spento', () => {
+test('supervisor.json acceso per il Mac mini, supervisor.dev.json spento, supervisor.soak.json acceso in finestra', () => {
   assert.equal(resolveSupervisorConfig(read('supervisor.json')).enabled, true);
   assert.equal(resolveSupervisorConfig(read('supervisor.dev.json')).enabled, false);
+  const soak = resolveSupervisorConfig(read('supervisor.soak.json'));
+  assert.deepEqual([soak.enabled, soak.kiosk, soak.debugPort, soak.reboot], [true, false, 9223, false]);
+});
+
+test('npm run dev:soak è npm run dev con supervisor.soak.json', () => {
+  const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(scripts['dev:soak'], scripts.dev.replace('SCULTURA_SUPERVISOR=supervisor.dev.json', 'SCULTURA_SUPERVISOR=supervisor.soak.json'));
+  assert.notEqual(scripts['dev:soak'], scripts.dev);
 });

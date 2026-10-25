@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, copyFileSync, rmSync, existsSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,18 +32,22 @@ async function freePort() {
 }
 
 // Come npm run dev: simulatore, finto VX400 (assente), supervisore spento. Mai WiData.
-function run(tmp, port) {
-  const child = spawn(process.execPath, ['server/main.js'], {
-    cwd: repo,
+// Il supervisore si legge da un file temporaneo (percorso assoluto), non da config/supervisor.dev.json.
+function run(tmp, port, { supervisor = { enabled: false }, cwd = repo, env = {} } = {}) {
+  const supervisorFile = join(tmp, 'supervisor-test.json');
+  writeFileSync(supervisorFile, JSON.stringify(supervisor));
+  const child = spawn(process.execPath, [join(repo, 'server', 'main.js')], {
+    cwd,
     stdio: 'ignore',
     env: {
       ...process.env,
       PORT: String(port),
       SCULTURA_SOURCES: 'sources.dev.json',
       SCULTURA_VX400: 'vx400.dev.json',
-      SCULTURA_SUPERVISOR: 'supervisor.dev.json',
+      SCULTURA_SUPERVISOR: supervisorFile,
       SCULTURA_DATA: join(tmp, 'data'),
       SCULTURA_LOGS: join(tmp, 'logs'),
+      ...env,
     },
   });
   const exit = new Promise((r) => child.on('exit', (code) => r(code)));
@@ -104,5 +108,33 @@ test('createApp: porta occupata → start() rifiuta, il processo resta vivo', as
     await app.stop();
     await new Promise((r) => blocker.close(r));
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('SCULTURA_DATA e SCULTURA_LOGS relativi diventano assoluti: profilo di Chrome con percorso assoluto', async () => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'main-')));
+  const port = await freePort();
+  const debugPort = await freePort();
+  // Finto Chrome: annota pid e argomenti, poi aspetta (lo chiude il supervisore allo stop).
+  const fake = join(tmp, 'finto-chrome.sh');
+  writeFileSync(fake, `#!/bin/sh\necho $$ > "${tmp}/pid.txt"\necho "$@" > "${tmp}/args.txt"\nexec sleep 30\n`);
+  chmodSync(fake, 0o755);
+  const { child, exit } = run(tmp, port, {
+    cwd: tmp,
+    supervisor: { enabled: true, kiosk: false, debugPort, reboot: false, chrome: fake },
+    env: { SCULTURA_DATA: 'data', SCULTURA_LOGS: 'logs' },
+  });
+  try {
+    const args = await until(() => (existsSync(join(tmp, 'args.txt')) ? readFileSync(join(tmp, 'args.txt'), 'utf8') : null), 10000);
+    assert.ok(args.includes(`--user-data-dir=${join(tmp, 'data', 'chrome-profile')} `), args);
+    child.kill('SIGTERM');
+    assert.equal(await exit, 0);
+    assert.match(logText(tmp), /INFO Arresto \(SIGTERM\)/);
+  } finally {
+    child.kill('SIGKILL');
+    try {
+      process.kill(Number(readFileSync(join(tmp, 'pid.txt'), 'utf8')), 'SIGKILL');
+    } catch { /* già chiuso */ }
+    rmSync(tmp, { recursive: true, force: true });
   }
 });
