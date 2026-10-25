@@ -25,3 +25,18 @@ test('canvas e memoria in crescita, renderer fermo, frame in errore: problemi el
 test('meno di due campioni: non giudicabile', () => {
   assert.deepEqual(verdict([sample(0)]), { ok: false, problems: ['meno di due campioni'] });
 });
+
+test('fps assente (null): ignorato', () => {
+  assert.deepEqual(verdict([sample(0), sample(500, { fps: null })]), { ok: true, problems: [] });
+});
+
+test('heartbeat vecchio: problema', () => {
+  const { ok, problems } = verdict([sample(0, { heartbeatAgeS: 1 }), sample(500, { heartbeatAgeS: 40 })]);
+  assert.equal(ok, false);
+  assert.match(problems.join('\n'), /heartbeat.*500 cambi/);
+});
+
+test('canvas non numerico: problema', () => {
+  const { ok } = verdict([sample(0), sample(500, { canvases: undefined })]);
+  assert.equal(ok, false);
+});

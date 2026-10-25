@@ -5,6 +5,8 @@
 import { pathToFileURL } from 'node:url';
 import { findPage, openSession } from '../supervisor/cdp.js';
 
+const MAX_HEARTBEAT_AGE_S = 10;
+
 export function verdict(samples) {
   if (samples.length < 2) return { ok: false, problems: ['meno di due campioni'] };
   const first = samples[0];
@@ -14,8 +16,11 @@ export function verdict(samples) {
   if (last.heapMB > first.heapMB * 1.5 && last.heapMB - first.heapMB > 50) {
     problems.push(`memoria JS in aumento: ${first.heapMB} → ${last.heapMB} MB`);
   }
+  if (samples.some((s) => typeof s.canvases !== 'number')) problems.push('conteggio dei canvas non numerico');
   const stopped = samples.filter((s) => s.fps === 0).map((s) => s.changes);
   if (stopped.length > 0) problems.push(`renderer fermo (fps 0) dopo ${stopped.join(', ')} cambi`);
+  const stale = samples.filter((s) => s.heartbeatAgeS > MAX_HEARTBEAT_AGE_S).map((s) => s.changes);
+  if (stale.length > 0) problems.push(`heartbeat del renderer vecchio di oltre ${MAX_HEARTBEAT_AGE_S} s dopo ${stale.join(', ')} cambi`);
   if (last.frameErrors > 0) problems.push(`frame in errore alla fine: ${last.frameErrors}`);
   return { ok: problems.length === 0, problems };
 }
@@ -39,11 +44,14 @@ async function main() {
     const { metrics } = await session.call('Performance.getMetrics');
     const heap = metrics.find((m) => m.name === 'JSHeapUsedSize')?.value ?? 0;
     const { renderer } = await (await fetch(`${base}/api/status`)).json();
+    if (!renderer) throw new Error('il renderer non è collegato (nessun heartbeat in /api/status)');
+    const heartbeatAgeS = Math.round((Date.now() - Date.parse(renderer.lastHeartbeat)) / 1000);
     const s = {
       changes: n,
       canvases: result.value,
       heapMB: Math.round(heap / 1048576),
-      fps: renderer?.fps ?? 0,
+      fps: renderer.fps ?? null,
+      heartbeatAgeS: Number.isFinite(heartbeatAgeS) ? heartbeatAgeS : null,
       frameErrors: renderer?.frameErrors?.count ?? 0,
       errors: renderer?.errors?.length ?? 0,
     };
@@ -53,11 +61,13 @@ async function main() {
 
   const samples = [await sample(0)];
   for (let n = 1; n <= changes; n++) {
-    await fetch(`${base}/api/command`, {
+    const res = await fetch(`${base}/api/command`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ command: 'scene', name: scenes[n % scenes.length] }),
     });
+    if (!res.ok) throw new Error(`comando rifiutato (HTTP ${res.status})`);
+    if (!(await res.json()).renderers) throw new Error('nessun renderer collegato: il comando non arriva a nessuno');
     await sleep(intervalMs);
     if (n % 50 === 0 || n === changes) samples.push(await sample(n));
   }
