@@ -1,0 +1,75 @@
+# Installazione sul Mac mini
+
+Checklist per preparare il Mac mini della scultura. I passi 1–4 si fanno a mano (macOS non li lascia automatizzare), il resto con gli script in `ops/`.
+
+## 1. Utente e login automatico
+
+- Crea l'utente `scultura` (Impostazioni di Sistema → Utenti e gruppi).
+- Disattiva FileVault (Impostazioni → Privacy e sicurezza): con FileVault acceso il login automatico non è possibile.
+- Login automatico come `scultura` (Utenti e gruppi → "Login automatico").
+
+## 2. Display
+
+- Collega il VX400 all'uscita HDMI del Mac mini.
+- Impostazioni → Monitor: risoluzione **1920×1080**, 60 Hz, senza ridimensionamento ("più spazio"/"testo più grande" no). Se macOS non la propone, tieni premuto Opzione mentre clicchi su "Ridimensionato".
+
+## 3. Notifiche e avvisi
+
+- Full immersion → Non disturbare sempre attivo (programmazione 00:00–23:59, tutti i giorni).
+- Impostazioni → Generali → Aggiornamento Software: tutto disattivato (lo script lo conferma).
+
+## 4. Software
+
+- Google Chrome in `/Applications`.
+- Node.js ≥ 24 dall'installer ufficiale (nodejs.org): finisce in `/usr/local/bin/node`.
+- Copia del progetto in `/Users/scultura/scultura-led`, poi nella cartella: `npm ci`.
+
+## 5. Configurazione
+
+Nella cartella `config/`:
+
+- `widata.json`: credenziali WiData (non sono nel repository; formato in `widata.example.json`).
+- `vx400.json`: `enabled: true` e l'indirizzo IP fisso del VX400 concordato con l'IT.
+- `supervisor.json`: `enabled: true` (già così nel repository).
+- `schedule.json` e `playlist.json`: orari e scene.
+
+Prova a mano, come utente `scultura`: `npm run vx400:check` (controller raggiungibile), poi `npm start` e Ctrl+C.
+
+## 6. Preparazione di macOS
+
+```bash
+sudo ops/setup-macos.sh scultura
+```
+
+Riaccensione automatica dopo un'interruzione di corrente, niente stop né salvaschermo, niente aggiornamenti automatici, permesso al server di riavviare il Mac (`/etc/sudoers.d/scultura-reboot`). Per vedere i comandi senza eseguirli: `ops/setup-macos.sh --dry-run`.
+
+## 7. Avvio automatico
+
+Come utente `scultura`, nella sessione grafica (non via ssh):
+
+```bash
+ops/install.sh
+```
+
+Il server parte subito e a ogni login; launchd lo riavvia se si ferma. Per toglierlo: `ops/install.sh --remove`.
+
+## 8. Prove prima di lasciare l'opera
+
+- `curl -s http://127.0.0.1:8080/api/status`: `supervisor.running: true`, `vx400.connected: true`, `schedule` con la fascia giusta, nessun `error`.
+- Chiudi Chrome (Cmd+Q): deve riaprirsi entro pochi secondi.
+- Riavvia il server: `launchctl kickstart -k gui/$(id -u)/it.accademiasironi.scultura`.
+- Togli la corrente al Mac mini e ridalla: l'opera deve tornare da sola, nella fascia oraria giusta.
+
+## Log
+
+- `logs/AAAA-MM-GG.log`: un file al giorno, tenuti 30 giorni.
+- `logs/launchd.log`: solo ciò che Node stampa quando muore all'improvviso.
+
+## Aggiornare il software
+
+```bash
+cd /Users/scultura/scultura-led
+git pull            # oppure copia la nuova versione
+npm ci
+launchctl kickstart -k gui/$(id -u)/it.accademiasironi.scultura
+```
