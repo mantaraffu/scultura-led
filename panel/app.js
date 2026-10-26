@@ -10,6 +10,10 @@ import { StatoTab } from './tabs/stato.js';
 const TABS = [['opera', 'Opera', OperaTab], ['scene', 'Scene', SceneTab], ['orari', 'Orari', OrariTab], ['stato', 'Stato', StatoTab]];
 const TOAST_MS = 4000;
 
+// Un'istanza sola per pagina: l'API di default dentro i parametri della funzione
+// sarebbe ricreata a ogni render e l'effetto su [rawApi] ripartirebbe senza fine.
+const DEFAULT_API = createApi();
+
 export function Login({ auth, api, onLogin }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState(auth.error ?? null);
@@ -55,7 +59,7 @@ function Alerts({ state, api, notify }) {
 }
 
 // Il pannello: accesso, quattro schede, avvisi sempre visibili, stato in diretta (spec del pannello §6).
-export function App({ api: rawApi = createApi(), connect = connectLive, location = globalThis.location }) {
+export function App({ api: rawApi = DEFAULT_API, connect = connectLive, location = globalThis.location }) {
   const [auth, setAuth] = useState(null);
   const [state, setState] = useState(null);
   const [link, setLink] = useState('online');

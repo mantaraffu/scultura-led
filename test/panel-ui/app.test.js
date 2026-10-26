@@ -28,6 +28,27 @@ test('password non impostata: istruzioni', async () => {
   assert.match(text(root), /npm run password/);
 });
 
+// Regressione: prima l'API di default veniva ricreata a ogni render e l'effetto su
+// [rawApi] ripartiva all'infinito (nel browser vero: richieste di auth senza fine).
+test('api di default: un solo mount, una sola chiamata di auth', async () => {
+  const prima = globalThis.fetch;
+  const chiamate = [];
+  globalThis.fetch = async (url) => {
+    chiamate.push(String(url));
+    return { ok: true, status: 200, json: async () => ({ configured: true, loggedIn: false, lockedUntil: null }) };
+  };
+  try {
+    const live = fakeConnect();
+    const root = mount(html`<${App} connect=${live.connect} location=${loc} />`);
+    await settle();
+    await settle();
+    assert.ok(root.querySelector('#password'), 'la schermata di accesso deve apparire');
+    assert.deepEqual(chiamate, ['/api/panel/auth']);
+  } finally {
+    globalThis.fetch = prima;
+  }
+});
+
 test('accesso: password sbagliata mostra l\'errore; giusta apre le schede e lo stato in diretta', async () => {
   let ok = false;
   const { root, api, live } = start({
