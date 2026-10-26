@@ -98,3 +98,56 @@ test('modifica di un cambio: ora, alba con scarto; errore del server mostrato', 
   assert.equal(notes.at(-1).error, true);
   assert.ok(button(root, 'Salva'), 'la bozza resta dopo un errore');
 });
+
+test('il programma in modifica sparisce dal server: si torna all\'elenco, non una pagina vuota', async () => {
+  const { render } = await import('#preact');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const draw = (st) => render(html`<${OrariTab} state=${st} api=${fakeApi()} notify=${() => {}} />`, host);
+  draw(makeState());
+  click(button(host, 'Programmi'));
+  await settle();
+  click(host.querySelector('button[aria-label="Modifica Evento"]'));
+  await settle();
+  assert.match(text(host), /Programma "Evento"/);
+  const gone = makeState();
+  delete gone.schedule.config.programs.Evento;
+  draw(gone);
+  await settle();
+  assert.match(text(host), /Normale.*predefinito/);
+  assert.ok(host.querySelector('form.new-program'));
+  render(null, host);
+});
+
+test('rinominare e salvare: dopo il salvataggio la vista resta usabile', async () => {
+  const { root, api } = show();
+  click(button(root, 'Programmi'));
+  await settle();
+  click(root.querySelector('button[aria-label="Modifica Evento"]'));
+  await settle();
+  setValue(root.querySelector('input[aria-label="Nome del programma"]'), 'Festa');
+  await settle();
+  assert.match(text(root), /Programma "Festa"/);
+  click(button(root, 'Salva'));
+  await settle();
+  assert.ok(api.calls[0][1].programs.Festa);
+  assert.ok(root.querySelector('form.new-program'), 'torna all\'elenco dei programmi');
+});
+
+test('un\'ora vuota è ignorata; uno scarto di 2.5 minuti diventa 3', async () => {
+  const { root, api } = show();
+  click(button(root, 'Programmi'));
+  await settle();
+  click(root.querySelector('button[aria-label="Modifica Normale"]'));
+  await settle();
+  setValue(root.querySelectorAll('input[aria-label="Ora"]')[0], '');
+  await settle();
+  assert.equal(button(root, 'Salva'), null, 'nessuna modifica');
+  setValue(root.querySelectorAll('select[aria-label="Quando"]')[0], 'sunrise');
+  await settle();
+  setValue(root.querySelector('input[aria-label="Minuti di scarto"]'), '2.5');
+  await settle();
+  click(button(root, 'Salva'));
+  await settle();
+  assert.equal(api.calls[0][1].programs.Normale[0].from, 'sunrise+3');
+});

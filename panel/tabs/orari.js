@@ -117,9 +117,9 @@ function ProgramEditor({ schedule, name, apply, pointsOf, onRename, onBack }) {
           <option value="sunset" selected=${f.kind === 'sunset'}>al tramonto</option>
         </select>
         ${f.kind === 'clock'
-          ? html`<input aria-label="Ora" type="time" value=${f.time} onChange=${(e) => update(i, (old) => withLevel(old, e.target.value))} />`
+          ? html`<input aria-label="Ora" type="time" value=${f.time} onChange=${(e) => { if (e.target.value) update(i, (old) => withLevel(old, e.target.value)); }} />`
           : html`<input aria-label="Minuti di scarto" type="number" step="5" value=${f.offset}
-              onChange=${(e) => update(i, (old) => withLevel(old, formatFrom({ ...f, offset: Number(e.target.value) })))} /><span class="muted">min</span>`}
+              onChange=${(e) => update(i, (old) => withLevel(old, formatFrom({ ...f, offset: Math.round(Number(e.target.value)) || 0 })))} /><span class="muted">min</span>`}
         <select aria-label="Luminosità" onChange=${(e) => update(i, (old) => (e.target.value === 'spenta'
           ? { from: old.from, blackout: true }
           : { from: old.from, brightness: Number(e.target.value) }))}>
@@ -148,12 +148,19 @@ export function OrariTab({ state, api, notify }) {
   const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
   const sun = { sunrise: localMinutes(state.today.sunrise, timezone), sunset: localMinutes(state.today.sunset, timezone) };
+  // Il programma in modifica può sparire (salvataggio, altro dispositivo): si torna all'elenco.
+  if (editing && !s.programs[editing]) setEditing(null);
   const pointsOf = (changes) => changes.map((c) => ({ minutes: changeMinutes(c.from, sun), level: c.blackout ? null : c.brightness }));
 
   // Applica una modifica alla bozza; un errore (es. nome già usato) diventa un messaggio.
+  // `latest` tiene sempre la bozza corrente, anche tra due modifiche prima del ridisegno.
+  const latest = useRef(s);
+  latest.current = s;
   function apply(fn) {
     try {
-      draft.set(fn(s));
+      const next = fn(latest.current);
+      latest.current = next;
+      draft.set(next);
       return true;
     } catch (err) {
       notify({ text: err.message, error: true });
@@ -163,9 +170,11 @@ export function OrariTab({ state, api, notify }) {
 
   async function save() {
     setBusy(true);
+    const sent = latest.current;
     try {
-      await api.saveSchedule(s);
-      draft.reset();
+      await api.saveSchedule(sent);
+      // Se nel frattempo la bozza è cambiata, le modifiche nuove restano.
+      if (JSON.stringify(latest.current) === JSON.stringify(sent)) draft.reset();
       notify({ text: 'Orari salvati' });
     } catch (err) {
       notify({ text: err.message, error: true });
@@ -187,11 +196,11 @@ export function OrariTab({ state, api, notify }) {
     </div>
     ${view === 'calendario'
       ? html`<${Calendar} schedule=${s} month=${month} setMonth=${setMonth} colors=${colors} today=${state.today.date} onPick=${setPicked} />`
-      : editing
+      : editing && s.programs[editing]
         ? html`<${ProgramEditor} schedule=${s} name=${editing} apply=${apply} pointsOf=${pointsOf} onRename=${setEditing} onBack=${() => setEditing(null)} />`
         : html`<${Programs} schedule=${s} colors=${colors} apply=${apply} onEdit=${setEditing} />`}
     ${picked
-      ? html`<${DaySheet} schedule=${s} date=${picked} colors=${colors} onClose=${() => setPicked(null)}
+      ? html`<${DaySheet} key=${picked} schedule=${s} date=${picked} colors=${colors} onClose=${() => setPicked(null)}
           onApply=${(program, mode) => { apply((x) => assignDay(x, picked, program, mode)); setPicked(null); }} />`
       : null}
     <${SaveBar} dirty=${draft.dirty} busy=${busy} onSave=${save} onCancel=${() => { draft.reset(); setEditing(null); }} />
