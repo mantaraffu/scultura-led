@@ -41,6 +41,7 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
   });
 
   async function save(next = config) {
+    clearTimeout(timer.current);
     setBusy(true);
     try {
       await api.savePlaylist(next);
@@ -56,6 +57,7 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
   function startTrial(i) {
     const it = items[i];
     clearTimeout(timer.current);
+    sawTrial.current = false;
     setEditing(i);
     setParams({ ...it.params });
     api.trial(it.scene, it.params).catch(fail);
@@ -73,12 +75,14 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
     const next = { ...config, items: items.map((it, k) => (k === editing ? { ...it, params } : it)) };
     clearTimeout(timer.current);
     setEditing(null);
+    draft.set(next);
     await api.trialEnd().catch(() => {});
     await save(next);
   }
 
   async function cancelTrial() {
     clearTimeout(timer.current);
+    sawTrial.current = false;
     setEditing(null);
     try {
       await api.trialEnd();
@@ -88,27 +92,29 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
     }
   }
 
+  const locked = editing !== null;
   const trialScene = editing !== null ? byFile.get(items[editing]?.scene) : null;
   const defs = trialScene?.params ?? {};
 
   return html`<div class="tab tab-scene">
     <${Card} title="Playlist">
+      ${locked ? html`<p class="muted">Chiudi la prova per modificare la playlist.</p>` : null}
       ${items.length === 0
         ? html`<p class="muted">Playlist vuota: girano tutte le scene in ordine alfabetico, ${config.defaultMinutes} minuti ciascuna.</p>`
         : html`<ol class="playlist">${items.map((it, i) => html`<li class=${it.enabled ? '' : 'off'}>
             <button class="name link" onClick=${() => startTrial(i)}>${nameOf(it.scene)}</button>
             <label class="minutes">min
-              <input type="number" min="1" step="1" value=${it.minutes} aria-label=${`Minuti per ${nameOf(it.scene)}`}
+              <input type="number" min="1" step="1" value=${it.minutes} aria-label=${`Minuti per ${nameOf(it.scene)}`} disabled=${locked}
                 onChange=${(e) => update(i, { minutes: Number(e.target.value) })} />
             </label>
-            <${Toggle} checked=${it.enabled} label="attiva" onChange=${(v) => update(i, { enabled: v })} />
+            <${Toggle} checked=${it.enabled} label="attiva" disabled=${locked} onChange=${(v) => update(i, { enabled: v })} />
             <span class="order">
-              <button class="ghost" aria-label="Sposta su" disabled=${i === 0} onClick=${() => move(i, -1)}>↑</button>
-              <button class="ghost" aria-label="Sposta giù" disabled=${i === items.length - 1} onClick=${() => move(i, 1)}>↓</button>
-              <button class="ghost" aria-label=${`Togli ${nameOf(it.scene)}`} onClick=${() => changeItems((list) => list.filter((_, k) => k !== i))}>✕</button>
+              <button class="ghost" aria-label="Sposta su" disabled=${locked || i === 0} onClick=${() => move(i, -1)}>↑</button>
+              <button class="ghost" aria-label="Sposta giù" disabled=${locked || i === items.length - 1} onClick=${() => move(i, 1)}>↓</button>
+              <button class="ghost" aria-label=${`Togli ${nameOf(it.scene)}`} disabled=${locked} onClick=${() => changeItems((list) => list.filter((_, k) => k !== i))}>✕</button>
             </span>
           </li>`)}</ol>`}
-      <select aria-label="Aggiungi una scena" onChange=${(e) => {
+      <select aria-label="Aggiungi una scena" disabled=${locked} onChange=${(e) => {
         const file = e.target.value;
         e.target.value = '';
         if (file) changeItems((list) => [...list, { scene: file, minutes: config.defaultMinutes, params: {}, enabled: true }]);
@@ -131,6 +137,6 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
           </div>
         </${Card}>`
       : null}
-    <${SaveBar} dirty=${draft.dirty} busy=${busy} onSave=${() => save()} onCancel=${draft.reset} />
+    ${locked ? null : html`<${SaveBar} dirty=${draft.dirty} busy=${busy} onSave=${() => save()} onCancel=${draft.reset} />`}
   </div>`;
 }

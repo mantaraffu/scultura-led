@@ -110,3 +110,68 @@ test('prova annullata; riquadro chiuso se la prova finisce sul server; scena sen
   await settle();
   assert.match(text(r3), /Questa scena non ha parametri regolabili/);
 });
+
+test('durante la prova i controlli della playlist sono bloccati e non c\'è Salva', async () => {
+  const { root } = show(makeState());
+  setValue(root.querySelector('input[aria-label="Minuti per Orbita"]'), '8');
+  await settle();
+  assert.ok(button(root, 'Salva'));
+  click(items(root)[0].querySelector('button.name'));
+  await settle();
+  assert.match(text(root), /Chiudi la prova per modificare la playlist/);
+  assert.equal(button(root, 'Salva'), null);
+  for (const li of items(root)) {
+    assert.equal(li.querySelector('input[type="number"]').disabled, true);
+    assert.equal(li.querySelector('input[role="switch"]').disabled, true);
+    for (const b of li.querySelectorAll('.order button')) assert.equal(b.disabled, true);
+  }
+  assert.equal(root.querySelector('select[aria-label="Aggiungi una scena"]').disabled, true);
+});
+
+test('salvataggio fallito dopo la prova: errore, parametri nella bozza, Salva ritenta', async () => {
+  let fail = true;
+  const api = fakeApi({ savePlaylist: async () => { if (fail) throw new Error('Server non raggiungibile'); return { ok: true }; } });
+  const { root, notes } = show(makeState(), api);
+  click(items(root)[0].querySelector('button.name'));
+  await settle();
+  setValue(root.querySelector('#param-pulse'), '0.8', 'input');
+  await settle();
+  click(button(root, 'Salva nella playlist'));
+  await settle();
+  assert.deepEqual(notes.at(-1), { text: 'Server non raggiungibile', error: true });
+  assert.doesNotMatch(text(root), /Prova:/);
+  assert.ok(button(root, 'Salva'));
+  fail = false;
+  click(button(root, 'Salva'));
+  await settle();
+  const last = api.calls.at(-1);
+  assert.equal(last[0], 'savePlaylist');
+  assert.deepEqual(last[1].items[0].params, { pulse: 0.8 });
+});
+
+test('i parametri ravvicinati fanno una sola chiamata di prova, con l\'ultimo valore', async () => {
+  const api = fakeApi();
+  const root = mount(html`<${SceneTab} state=${makeState()} api=${api} notify=${() => {}} delayMs=${20} />`);
+  click(items(root)[0].querySelector('button.name'));
+  await settle();
+  const before = api.calls.length;
+  setValue(root.querySelector('#param-pulse'), '0.5', 'input');
+  setValue(root.querySelector('#param-pulse'), '0.9', 'input');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(api.calls.length, before + 1);
+  assert.deepEqual(api.calls.at(-1), ['trial', 'barre.js', { pulse: 0.9 }]);
+});
+
+test('il riquadro resta aperto se il server non ha mai confermato la prova', async () => {
+  const { render } = await import('#preact');
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const draw = (st) => render(html`<${SceneTab} state=${st} api=${fakeApi()} notify=${() => {}} delayMs=${0} />`, host);
+  draw(makeState());
+  click(items(host)[0].querySelector('button.name'));
+  await settle();
+  draw(makeState());
+  await settle();
+  assert.match(text(host), /Prova: Barre/);
+  render(null, host);
+});

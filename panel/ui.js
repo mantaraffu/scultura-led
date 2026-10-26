@@ -34,9 +34,9 @@ export function ConfirmButton({ label, question, className = '', onConfirm }) {
   </div>`;
 }
 
-export function Toggle({ checked, label, onChange }) {
+export function Toggle({ checked, label, onChange, disabled = false }) {
   return html`<label class="toggle">
-    <input type="checkbox" role="switch" checked=${checked} onChange=${(e) => onChange(e.target.checked)} />
+    <input type="checkbox" role="switch" checked=${checked} disabled=${disabled} onChange=${(e) => onChange(e.target.checked)} />
     <span>${label}</span>
   </label>`;
 }
