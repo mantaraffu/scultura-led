@@ -9,6 +9,7 @@ import { StatoTab } from './tabs/stato.js';
 
 const TABS = [['opera', 'Opera', OperaTab], ['scene', 'Scene', SceneTab], ['orari', 'Orari', OrariTab], ['stato', 'Stato', StatoTab]];
 const TOAST_MS = 4000;
+const capitalize = (s) => (typeof s === 'string' && s ? s[0].toUpperCase() + s.slice(1) : s);
 
 export function Login({ auth, api, onLogin }) {
   const [password, setPassword] = useState('');
@@ -58,7 +59,9 @@ function Alerts({ state, api, notify }) {
 }
 
 // Il pannello: accesso, quattro schede, avvisi sempre visibili, stato in diretta (spec del pannello §6).
-export function App({ api: rawApi = createApi(), connect = connectLive, location = globalThis.location }) {
+// `api` si crea una volta sola: un oggetto nuovo a ogni disegno rifarebbe le richieste a ogni aggiornamento.
+export function App({ api: apiProp, connect = connectLive, location = globalThis.location, toastMs = TOAST_MS }) {
+  const [rawApi] = useState(() => apiProp ?? createApi());
   const [auth, setAuth] = useState(null);
   const [state, setState] = useState(null);
   const [link, setLink] = useState('online');
@@ -73,15 +76,20 @@ export function App({ api: rawApi = createApi(), connect = connectLive, location
   };
   const api = useMemo(() => guarded(rawApi, loggedOut), [rawApi]);
   const notify = (t) => {
-    setToast(t);
+    setToast({ ...t, text: capitalize(t.text) });
     clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
+    toastTimer.current = setTimeout(() => setToast(null), toastMs);
   };
 
   useEffect(() => {
-    rawApi.auth().then(setAuth, (err) => setAuth({ configured: true, loggedIn: false, lockedUntil: null, error: err.message }));
-    return () => clearTimeout(toastTimer.current);
-  }, [rawApi]);
+    let off = false;
+    rawApi.auth().then(
+      (a) => { if (!off) setAuth(a); },
+      (err) => { if (!off) setAuth({ configured: true, loggedIn: false, lockedUntil: null, error: err.message }); },
+    );
+    return () => { off = true; };
+  }, []);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   useEffect(() => {
     if (!auth?.loggedIn) return undefined;
@@ -96,9 +104,9 @@ export function App({ api: rawApi = createApi(), connect = connectLive, location
     return () => { cancelled = true; live.close(); };
   }, [auth?.loggedIn]);
 
+  // Le quattro schede restano montate (si nasconde solo quelle non attive): le bozze di Scene e Orari non si perdono.
   if (auth === null) return html`<p class="loading">Caricamento…</p>`;
   if (!auth.loggedIn) return html`<${Login} auth=${auth} api=${rawApi} onLogin=${() => setAuth({ ...auth, loggedIn: true, lockedUntil: null })} />`;
-  const Tab = TABS.find(([id]) => id === tab)[2];
   return html`<div class="shell">
     <nav class="tabs" aria-label="Sezioni">
       ${TABS.map(([id, label]) => html`<button aria-current=${id === tab ? 'page' : null} onClick=${() => setTab(id)}>${label}</button>`)}
@@ -107,7 +115,9 @@ export function App({ api: rawApi = createApi(), connect = connectLive, location
       ${link === 'offline' ? html`<div class="alert warn" role="status">Collegamento al server perso, riprovo…</div>` : null}
       ${state ? html`<${Alerts} state=${state} api=${api} notify=${notify} />` : null}
       ${state
-        ? html`<${Tab} state=${state} api=${api} notify=${notify} onLogout=${loggedOut} />`
+        ? TABS.map(([id, , Tab]) => html`<div key=${id} hidden=${id !== tab}>
+            <${Tab} state=${state} api=${api} notify=${notify} onLogout=${loggedOut} />
+          </div>`)
         : html`<p class="loading">Caricamento…</p>`}
     </main>
     ${toast ? html`<div class=${`toast${toast.error ? ' error' : ''}`} role="status">${toast.text}</div>` : null}

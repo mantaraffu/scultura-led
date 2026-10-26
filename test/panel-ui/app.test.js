@@ -110,3 +110,95 @@ test('dopo collegamento perso e sessione chiusa, un nuovo accesso non mostra l\'
   assert.ok(button(root, 'Opera'));
   assert.doesNotMatch(text(root), /Collegamento al server perso/);
 });
+
+// Senza `api`: il pannello usa le richieste vere, qui su un fetch finto.
+function fakeFetch() {
+  const f = async (path, init = {}) => {
+    f.calls.push([init.method ?? 'GET', path]);
+    if (f.fail) throw new TypeError('Failed to fetch');
+    const reply = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (path === '/api/panel/auth') return reply({ configured: true, loggedIn: true, lockedUntil: null });
+    if (path === '/api/panel/state') return reply(makeState());
+    return reply({ ok: true });
+  };
+  f.calls = [];
+  f.fail = false;
+  return f;
+}
+
+async function withFetch(fn) {
+  const saved = globalThis.fetch;
+  const f = fakeFetch();
+  globalThis.fetch = f;
+  try {
+    await fn(f);
+  } finally {
+    globalThis.fetch = saved;
+  }
+}
+
+const startLive = (props = {}) => {
+  const live = fakeConnect();
+  const root = mount(html`<${App} connect=${live.connect} location=${loc} ...${props} />`);
+  return { root, live };
+};
+
+test('senza api: l\'accesso si chiede una volta sola, anche con molti aggiornamenti in diretta', () => withFetch(async (f) => {
+  const { root, live } = startLive();
+  await settle();
+  for (let i = 0; i < 4; i++) {
+    live.opened[0].onState(makeState());
+    await settle();
+  }
+  assert.equal(f.calls.filter(([, p]) => p === '/api/panel/auth').length, 1);
+  assert.equal(live.opened.length, 1);
+  assert.ok(button(root, 'Opera'));
+}));
+
+test('senza api: server irraggiungibile mostra il collegamento perso, non il form di accesso; messaggio con la maiuscola', () => withFetch(async (f) => {
+  const { root, live } = startLive();
+  await settle();
+  f.fail = true;
+  live.opened[0].onStatus('offline');
+  await settle();
+  live.opened[0].onState(makeState());
+  await settle();
+  assert.match(text(root), /Collegamento al server perso/);
+  assert.equal(root.querySelector('form.login'), null);
+  click(button(root, 'Prossima'));
+  await settle();
+  assert.match(root.querySelector('.toast').textContent, /^Server non raggiungibile/);
+}));
+
+test('il messaggio sparisce dopo il tempo previsto anche con aggiornamenti in mezzo', () => withFetch(async () => {
+  const { root, live } = startLive({ toastMs: 30 });
+  await settle();
+  click(button(root, 'Prossima'));
+  await settle();
+  assert.equal(root.querySelector('.toast').textContent, 'Scena successiva');
+  for (let i = 0; i < 6; i++) {
+    live.opened[0].onState(makeState());
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await settle();
+  assert.equal(root.querySelector('.toast'), null);
+}));
+
+test('cambiare scheda non perde la bozza degli orari', () => withFetch(async () => {
+  const { root } = startLive();
+  await settle();
+  click(button(root, 'Orari'));
+  await settle();
+  click(root.querySelector('button[aria-label^="sabato 31"]'));
+  await settle();
+  click(button(root, 'Evento'));
+  click(button(root, 'Applica'));
+  await settle();
+  assert.ok(button(root, 'Salva'));
+  click(button(root, 'Opera'));
+  await settle();
+  click(button(root, 'Orari'));
+  await settle();
+  assert.ok(button(root, 'Salva'));
+  assert.ok(root.querySelector('button[aria-label^="sabato 31: Evento"]'));
+}));
