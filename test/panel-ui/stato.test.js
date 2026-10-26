@@ -64,3 +64,34 @@ test('cambio password ed Esci', async () => {
   assert.deepEqual(s.api.calls.at(-1), ['logout']);
   assert.equal(s.logouts(), 1);
 });
+
+test('numero del pattern VX400: valido solo un intero da 0 a 255', async () => {
+  const { root, api } = show();
+  const input = root.querySelector('input[aria-label="Numero del pattern del VX400"]');
+  for (const [raw, enabled] of [['', false], ['256', false], ['1.5', false], ['3', true]]) {
+    setValue(input, raw, 'input');
+    await settle();
+    assert.equal(button(root, 'Prova sul VX400').disabled, !enabled, `valore "${raw}"`);
+    assert.equal(input.value, raw);
+  }
+  assert.deepEqual(api.calls, []);
+});
+
+test('sorgente mai interrogata: in attesa', () => {
+  const state = makeState({ sources: [{ name: 'widata', ok: null, failures: 0, lastSuccess: null, lastError: null }] });
+  assert.match(text(show(state).root), /widata in attesa/);
+});
+
+test('cambio password fallito: campi conservati ed errore mostrato', async () => {
+  const api = fakeApi({ changePassword: async () => { throw new Error('Password attuale errata'); } });
+  const s = show(makeState(), api);
+  setValue(s.root.querySelector('input[aria-label="Password attuale"]'), 'sbagliata', 'input');
+  setValue(s.root.querySelector('input[aria-label="Nuova password"]'), 'nuova-password-1', 'input');
+  await settle();
+  submit(s.root.querySelector('form.password'));
+  await settle();
+  assert.deepEqual(s.notes.at(-1), { text: 'Password attuale errata', error: true });
+  assert.equal(s.root.querySelector('input[aria-label="Password attuale"]').value, 'sbagliata');
+  assert.equal(s.root.querySelector('input[aria-label="Nuova password"]').value, 'nuova-password-1');
+  assert.equal(button(s.root, 'Cambia password').disabled, false);
+});

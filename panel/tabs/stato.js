@@ -9,9 +9,10 @@ export function StatoTab({ state, api, notify, onLogout }) {
   const timezone = state.schedule.config.timezone;
   const now = state.generatedAt;
   const [filter, setFilter] = useState('tutti');
-  const [vxPattern, setVxPattern] = useState(1);
+  const [vxRaw, setVxRaw] = useState('1');
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
+  const [busy, setBusy] = useState(false);
 
   async function run(action, ok) {
     try {
@@ -21,6 +22,20 @@ export function StatoTab({ state, api, notify, onLogout }) {
       notify({ text: err.message, error: true });
     }
   }
+
+  // Esegue un'azione che non deve partire due volte insieme (password, esci).
+  async function runOnce(action, ok) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await run(action, ok);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const vxNumber = Number(vxRaw);
+  const vxValid = vxRaw.trim() !== '' && Number.isInteger(vxNumber) && vxNumber >= 0 && vxNumber <= 255;
 
   const r = state.renderer;
   const v = state.vx400;
@@ -64,7 +79,7 @@ export function StatoTab({ state, api, notify, onLogout }) {
     </${Card}>
     <${Card} title="Dati dei sensori">
       <ul class="sources">${state.sources.map((src) => html`<li>
-        <strong>${src.name}</strong> ${src.ok === false ? 'errore' : 'ok'} · ultimo dato ${ago(src.lastSuccess, now)}
+        <strong>${src.name}</strong> ${src.ok === false ? 'errore' : src.ok === null ? 'in attesa' : 'ok'} · ultimo dato ${ago(src.lastSuccess, now)}
         ${src.lastError ? html`<br /><small class="muted">${src.lastError}</small>` : null}
       </li>`)}</ul>
     </${Card}>
@@ -83,9 +98,9 @@ export function StatoTab({ state, api, notify, onLogout }) {
       </div>
       ${state.patterns.vx400
         ? html`<div class="row wrap">
-            <input type="number" min="0" max="255" step="1" value=${vxPattern} aria-label="Numero del pattern del VX400"
-              onInput=${(e) => setVxPattern(Number(e.target.value))} />
-            <button onClick=${() => run(() => api.testPattern('vx400', vxPattern), `Pattern ${vxPattern} sul VX400`)}>Prova sul VX400</button>
+            <input type="number" min="0" max="255" step="1" value=${vxRaw} aria-label="Numero del pattern del VX400"
+              onInput=${(e) => setVxRaw(e.target.value)} />
+            <button disabled=${!vxValid} onClick=${() => run(() => api.testPattern('vx400', Number(vxRaw)), `Pattern ${Number(vxRaw)} sul VX400`)}>Prova sul VX400</button>
             <button class="ghost" onClick=${() => run(() => api.testPattern('vx400', null), 'VX400 normale')}>VX400 normale</button>
           </div>`
         : null}
@@ -93,7 +108,7 @@ export function StatoTab({ state, api, notify, onLogout }) {
     <${Card} title="Account">
       <form class="password" onSubmit=${(e) => {
         e.preventDefault();
-        run(async () => {
+        runOnce(async () => {
           await api.changePassword(current, next);
           setCurrent('');
           setNext('');
@@ -103,9 +118,9 @@ export function StatoTab({ state, api, notify, onLogout }) {
           value=${current} onInput=${(e) => setCurrent(e.target.value)} />
         <input type="password" autocomplete="new-password" aria-label="Nuova password" placeholder="Nuova password (almeno 10 caratteri)"
           value=${next} onInput=${(e) => setNext(e.target.value)} />
-        <button type="submit" disabled=${current === '' || next === ''}>Cambia password</button>
+        <button type="submit" disabled=${busy || current === '' || next === ''}>Cambia password</button>
       </form>
-      <button class="ghost" onClick=${() => run(async () => { await api.logout(); onLogout(); })}>Esci</button>
+      <button class="ghost" disabled=${busy} onClick=${() => runOnce(async () => { await api.logout(); onLogout(); })}>Esci</button>
     </${Card}>
   </div>`;
 }
