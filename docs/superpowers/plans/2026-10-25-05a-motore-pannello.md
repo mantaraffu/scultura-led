@@ -3711,3 +3711,32 @@ Con `npm run vx400:fake` in un terminale e `npm run dev` in un altro (supervisor
 **Piano 6 (kit e scene):** i parametri con `label` e `type` diventano lo standard nelle scene e nella guida; `osserva()`; kit online.
 
 **Da verificare al collaudo:** significato dei numeri dei pattern del VX400; un pattern del VX400 dura al massimo 5 minuti (riapplicazione della modalità del driver).
+
+## Note di esecuzione (2026-10-26)
+
+Eseguito con subagent-driven-development sul ramo `piano-5a-motore-pannello`, commit d95bf8f..631b7cf, 376 test. Nessun VX400 vero, nessun `config/admin.json` lasciato sul disco (la verifica d'insieme ne ha creato uno di prova e l'ha cancellato).
+
+**Verifica d'insieme** (`vx400:fake` + `npm run dev:soak`, Chrome con profilo dedicato): accesso e stato completo; catalogo delle scene dal renderer vero (Barre con `pulse`, Orbita con `speed`); "Opera spenta" porta il finto VX400 in blackout e resta dopo un riavvio del server (il primo comando di modalità al VX400 è il blackout); riaccesa torna agli orari (40% dopo il tramonto); prova dal vivo su Orbita con velocità 3 e poi 0,5, fine prova → playlist; con un'intestazione da proxy `/api/status` risponde 401 e `/api/command` 403.
+
+**Decisioni prese durante l'esecuzione**
+- Password: `npm run password` ripristina l'eco del terminale anche con Ctrl+C e si ferma se `stty` non funziona; password normalizzate NFC (accenti uguali da Terminale e browser); parametri scrypt fuori misura rifiutati.
+- Accesso: i controlli della password passano uno alla volta (richieste in parallelo non aggirano il blocco dopo 5 errori), il corpo si legge prima della coda (un client lento non blocca gli altri); il cookie si rinnova nel browser a ogni uso.
+- Fiducia locale: una richiesta che porta intestazioni da proxy (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`, `CF-Connecting-IP`) non è mai "da questo computer" (letture interne, `/api/command`, renderer).
+- Pattern di test del VX400 rifiutati con l'opera spenta (accenderebbero i LED); pattern dell'app solo come stringa.
+- WebSocket: un lettore con la sessione deve avere la stessa origine; `role=panel` senza sessione valida viene chiuso (1008); le pagine del pannello si chiudono a logout, cambio password (le altre sessioni) e sessione scaduta.
+- **Playlist e orari salvati dal pannello vanno in `data/`**; `config/playlist.json` e `config/schedule.json` restano i valori di partenza versionati (un `git pull` non va in conflitto e gli aggiornamenti non cancellano le modifiche). All'avvio vale la copia in `data/` se è valida.
+- Salvataggi senza `items` o senza `programs` rifiutati (400); salvare la playlist non interrompe una scena scelta con "Scegli"; salvare gli orari ricalcola la scadenza della luminosità a mano.
+- La prova dal vivo finisce quando si chiude l'ultima pagina del pannello della sessione che l'ha avviata, solo se è ancora in corso.
+
+**Requisiti per il piano 5b (interfaccia)**
+- Tutte le azioni con corpo JSON (anche `{}`) e `Origin` della pagina; WebSocket `/ws?role=panel`; miniatura da `/api/panel/thumbnail` quando cambia `thumbnailAt`.
+- Se in futuro si aggiungono letture GET interne, vanno messe nell'elenco `INTERNAL` di `server/app.js`.
+- Decidere se `/renderer/`, `/scenes/`, `/shared/` restano pubblici quando il pannello sarà esposto.
+- Mostrare: scadenza della luminosità a mano (può non esserci), `restartChromeAt`/`timezone` salvati valgono dal prossimo avvio del server.
+
+**Prima di esporre il pannello da fuori** (non in questo piano)
+- Il tunnel deve aggiungere `X-Forwarded-For` o `CF-Connecting-IP` (Cloudflare Tunnel sì; `ssh -R` no); prova obbligatoria: attraverso il tunnel `/api/status` → 401. Valutare un'opzione strutturale (es. `trustLocal: false` o una porta dedicata al tunnel).
+- Il blocco globale dopo 5 errori permette a chiunque di impedire nuovi accessi (le sessioni aperte restano valide): registrare l'indirizzo d'origine dei tentativi.
+- Un lettore WebSocket da questo computer è ancora accettato con qualsiasi origine (il Mac mini non naviga).
+
+**Minori rimasti** (nessuno blocca): ora ambigua del cambio d'ora (02:00–02:59) gestita in modo diverso da `stateAt` e `upcoming`; programma chiamato `__proto__` dà un errore poco chiaro; `nextDifferent` guarda 3 giorni avanti; default dei parametri non allineati a `step`; `buildCatalog` senza `.catch` e scene importate due volte all'avvio; `show`/`trial` mandano comandi anche a playlist ferma; renderer con un codice vecchio non scollegato al riavvio di Chrome (lo chiude la chiusura del processo); `opera.check` non serializza tick e comandi (si riallinea da solo); nessun `fsync` prima della rinomina; alcuni casi limite senza test (vedi le revisioni).
