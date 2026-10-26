@@ -127,6 +127,8 @@ export function createApp({
   const scenesDir = scenesDirOption ?? join(rootDir, 'scenes');
   const mounts = {
     '/renderer/': join(rootDir, 'renderer'),
+    '/panel/': join(rootDir, 'panel'),
+    '/vendor/htm/': join(rootDir, 'node_modules', 'htm', 'preact'),
     '/shared/': join(rootDir, 'shared'),
     '/scenes/': scenesDir,
     '/vendor/p5/': join(rootDir, 'node_modules', 'p5', 'lib'),
@@ -189,8 +191,9 @@ export function createApp({
     const { pathname } = new URL(req.url, 'http://localhost');
     if (await panel.handle(req, res, pathname)) return;
     if (req.method === 'GET' && INTERNAL.has(pathname) && !canReadInternals(req, sessions)) return send(401, { error: 'accesso richiesto' });
-    if (req.method === 'GET' && pathname === '/') {
-      res.writeHead(302, { location: '/renderer/' });
+    // La pagina principale è il pannello; l'opera si apre su /renderer/ (lo fa il supervisore).
+    if (req.method === 'GET' && (pathname === '/' || pathname === '/panel')) {
+      res.writeHead(302, { location: '/panel/' });
       return res.end();
     }
     if (req.method === 'GET' && pathname === '/api/data') return send(200, dataView());

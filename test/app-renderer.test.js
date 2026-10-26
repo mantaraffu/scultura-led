@@ -68,7 +68,7 @@ test('serve renderer, codice condiviso e p5; mai la cartella config', async () =
   await withApp({}, async (port) => {
     const home = await fetch(`http://127.0.0.1:${port}/`, { redirect: 'manual' });
     assert.equal(home.status, 302);
-    assert.equal(home.headers.get('location'), '/renderer/');
+    assert.equal(home.headers.get('location'), '/panel/');
     for (const path of ['/shared/layout.js', '/renderer/engine.js', '/vendor/p5/p5.min.js']) {
       const res = await rawGet(port, path);
       assert.equal(res.status, 200, path);
