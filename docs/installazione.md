@@ -63,6 +63,7 @@ Il server parte subito e a ogni login; launchd lo riavvia se si ferma. Per togli
 
 - `curl -s http://127.0.0.1:8080/api/status`: `supervisor.running: true`, `vx400.connected: true`, `schedule` con la fascia giusta, nessun `error`.
 - `curl -s http://127.0.0.1:8080/api/panel/auth`: `configured: true` (password impostata).
+- Dal telefono o dal PC nella rete dell'Accademia apri `http://<indirizzo-del-mac-mini>:8080/`: compare il pannello. Entra con la password e controlla che la scheda Opera mostri l'anteprima e la frase dello stato.
 - `npm run cmd -- blackout on` spegne l'opera finché non si dà `npm run cmd -- blackout off`, anche dopo un riavvio: controlla di averla riaccesa prima di andare via.
 - Chiudi Chrome (Cmd+Q) **una volta sola**: deve riaprirsi entro pochi secondi. Non ripetere la prova: 3 chiusure in 10 minuti fanno riavviare il Mac (è il comportamento previsto del watchdog).
 - Riavvia il server: `launchctl kickstart -k gui/$(id -u)/it.accademiasironi.scultura`.
