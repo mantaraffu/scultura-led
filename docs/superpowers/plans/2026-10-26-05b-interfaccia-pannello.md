@@ -2698,3 +2698,20 @@ Con `npm run vx400:fake` e `npm run dev:soak` (Chrome dell'opera con profilo ded
 - Trascinamento delle voci della playlist (oggi frecce ↑ ↓).
 - Esposizione da fuori (tunnel, HTTPS, `secureCookies`): note nel piano 5a.
 - Decidere se `/renderer/`, `/scenes/`, `/shared/` restano pubblici quando il pannello sarà esposto.
+
+## Note di esecuzione (2026-10-26)
+
+Eseguito con subagent-driven-development sul ramo `piano-5b-interfaccia`, commit f9a7d12..1a2c2c2, 446 test (interfaccia provata in Node con jsdom). Nessun `config/admin.json` lasciato sul disco: le prove nel browser hanno usato una password di prova cancellata alla fine.
+
+**Verifica nel browser** (Playwright, 390×844 e 1280×800, `npm run vx400:fake` + `npm run dev:soak`): accesso con password sbagliata e giusta; Opera con anteprima dal vivo, frase dello stato, "Spegni l'opera" con conferma → anteprima nera, avviso rosso con "Riaccendi"; Scene: prova dal vivo su Orbita (la velocità cambia sull'opera), "Salva nella playlist" → `data/dev/playlist.json`; Orari: barra delle 24 ore, calendario, nuovo programma assegnato a un sabato → `data/dev/schedule.json`; Stato: pattern di prova; PC con menu a sinistra e Opera su due colonne. Dopo le correzioni finali: `/api/panel/auth` chiesto una volta sola, messaggi che spariscono, server fermo → "Collegamento al server perso", server di nuovo su → l'avviso sparisce.
+
+**Decisioni prese durante l'esecuzione**
+- Test: il DOM finto simula `requestAnimationFrame` (Preact rimanda gli effetti a quella funzione).
+- Diversi componenti leggono i valori appena digitati da un `ref`, non dallo stato del render: più eventi senza un nuovo disegno in mezzo non perdono modifiche (playlist, calendario, nome del programma, password).
+- Scene: durante una prova la playlist è bloccata ("Chiudi la prova per modificare la playlist."); se il salvataggio fallisce i parametri restano nella bozza; il riquadro della prova si porta in vista.
+- Orari: l'editor di un programma che non esiste più torna all'elenco; le modifiche fatte durante un salvataggio non si perdono; ora vuota ignorata, scarto arrotondato.
+- Stato: numero del pattern del VX400 controllato (0–255) prima di mandarlo; sorgente mai interrogata "in attesa"; password ed Esci non si mandano due volte.
+- App: l'accesso si chiede una volta sola (prima la pagina lo richiedeva di continuo); le quattro schede restano montate, così cambiando scheda le bozze non si perdono; avviso "Sull'opera c'è un'immagine di prova" con "Togli"; messaggi con la maiuscola; barre fisse e messaggi rispettano le aree sicure dell'iPhone.
+- Cursori dei parametri senza passo dichiarato: passo "tondo" (es. 0,01) invece di valori come 2,507.
+
+**Minori rimasti** (nessuno blocca): trascinamento delle voci della playlist (oggi frecce); aree sicure in orizzontale; errori del server a volte tecnici nei messaggi delle schede Scene e Orari; la barra delle 24 ore prima del primo cambio usa l'ultimo cambio dello stesso programma (il server usa quello del giorno prima); conferma senza gestione del focus; la scheda Opera nascosta continua a scaricare l'anteprima; un test che controlli `hidden` sulle schede inattive.
