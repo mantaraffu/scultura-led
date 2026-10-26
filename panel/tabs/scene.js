@@ -16,13 +16,14 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
   const fail = (err) => notify({ text: err.message, error: true });
 
   // La prova è finita sul server (scaduta o annullata altrove): si chiude il riquadro.
-  // Si decide durante il disegno, non in un effetto: gli effetti di Preact arrivano in ritardo.
   const sawTrial = useRef(false);
-  if (playlist.status.trial) sawTrial.current = true;
-  else if (sawTrial.current) {
-    sawTrial.current = false;
-    if (editing !== null) setEditing(null);
-  }
+  useEffect(() => {
+    if (playlist.status.trial) sawTrial.current = true;
+    else if (sawTrial.current) {
+      sawTrial.current = false;
+      setEditing(null);
+    }
+  }, [playlist.status.trial]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   // Le modifiche partono sempre dalla bozza più recente: due modifiche ravvicinate non si perdono.

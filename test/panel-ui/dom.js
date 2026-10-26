@@ -5,6 +5,10 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http:
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 
+// Preact rimanda gli effetti a requestAnimationFrame: in Node non c'è, senza questo aspetterebbero ~100 ms.
+globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
+globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+
 const { html, render } = await import('#preact');
 export { html };
 
