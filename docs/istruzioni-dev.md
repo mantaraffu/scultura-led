@@ -3,18 +3,20 @@
 Registro operativo lasciato alla fine del piano 5b: come avviare la macchina di sviluppo,
 password in uso, prove e pulizia. Riferimenti: commit `e411428`, `bf637bb`, `becdf9a`.
 
-## ⚠ Password da ripristinare
+## Password del pannello (di collaudo)
 
-`config/admin.json` contiene adesso la hash della password **di collaudo**:
+Per scelta lasciata in fondo al collaudo, il pannello di sviluppo usa la password
+**di collaudo**:
 
 ```
 password-di-prova-2026
 ```
 
-Per rimettere la tua (lo strumento legge **due righe** dallo stdin: password e conferma):
+`config/admin.json` ne conserva la hash (scrypt). Per cambiarla (lo strumento legge **due
+righe** dallo stdin: password e conferma):
 
 ```bash
-printf 'LA-TUA-PASSWORD\nLA-TUA-PASSWORD\n' | npm run password
+printf 'NUOVA-PASSWORD\nNUOVA-PASSWORD\n' | npm run password
 ```
 
 Verifica subito dopo accedendo al pannello: `http://127.0.0.1:8099/panel/`.
@@ -72,7 +74,7 @@ Collaudo del pannello nel browser vero (`logs/dev/prova-tutto.mjs`, punto 6 di p
 - Ripetibile: azzera i cookie di sessione e riconnette da solo.
 - Dopo il collaudo: la prova salva una playlist a due voci in `data/dev/playlist.json` —
   **rimuoverla** per riportare lo sviluppo all'originale (`rm data/dev/playlist.json`; senza file la
-  playlist gira in ordine alfabetico), e ripristinare la password (vedi sopra).
+  playlist gira in ordine alfabetico). La password invece resta quella di collaudo, per scelta.
 
 Limitatore degli accessi: 5 tentativi sbagliati chiudono il pannello per 5 minuti; il conteggio vive
 **in memoria nel processo del server** — un riavvio lo azzera.
