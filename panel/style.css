@@ -34,7 +34,7 @@ h2 { font-size: 1rem; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
 .card { background: var(--card); border-radius: 14px; padding: 14px; margin: 0 0 12px; }
 
 .shell { min-height: 100vh; }
-main { padding: 12px 12px 140px; max-width: 1100px; margin: 0 auto; }
+main { padding: 12px 12px calc(160px + env(safe-area-inset-bottom, 0px)); max-width: 1100px; margin: 0 auto; }
 .tabs {
   position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #15171b; border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom); z-index: 10;
@@ -46,7 +46,7 @@ main { padding: 12px 12px 140px; max-width: 1100px; margin: 0 auto; }
 .alert.danger { background: #3a1714; border: 1px solid var(--danger); }
 .alert.warn { background: #33280f; border: 1px solid var(--warn); }
 .toast {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: 76px; background: #2b2e36; padding: 10px 16px;
+  position: fixed; left: 50%; transform: translateX(-50%); top: 12px; background: #2b2e36; padding: 10px 16px;
   border-radius: 10px; z-index: 20; max-width: 90vw;
 }
 .toast.error { background: var(--danger); }
@@ -69,7 +69,7 @@ main { padding: 12px 12px 140px; max-width: 1100px; margin: 0 auto; }
 .param label { display: block; margin-bottom: 4px; }
 .param output { min-width: 64px; text-align: right; }
 .savebar {
-  position: fixed; left: 0; right: 0; bottom: 56px; display: flex; gap: 8px; align-items: center; padding: 10px 12px;
+  position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); display: flex; gap: 8px; align-items: center; padding: 10px 12px;
   background: #22252c; border-top: 1px solid var(--line); z-index: 15;
 }
 .savebar span { flex: 1; color: var(--accent); }
@@ -89,7 +89,7 @@ main { padding: 12px 12px 140px; max-width: 1100px; margin: 0 auto; }
 .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.85rem; }
 .legend i, .programs i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
 .sheet {
-  position: fixed; left: 0; right: 0; bottom: 56px; background: #23262d; border-radius: 16px 16px 0 0; padding: 16px;
+  position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom, 0px)); max-height: 70vh; overflow-y: auto; background: #23262d; border-radius: 16px 16px 0 0; padding: 16px;
   z-index: 16; box-shadow: 0 -10px 30px #0008;
 }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
@@ -116,5 +116,5 @@ main { padding: 12px 12px 140px; max-width: 1100px; margin: 0 auto; }
   main { padding: 20px 24px 100px; }
   .tab-opera { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
   .savebar, .sheet { left: 200px; bottom: 0; }
-  .toast { bottom: 24px; }
+  .toast { top: auto; bottom: 24px; }
 }

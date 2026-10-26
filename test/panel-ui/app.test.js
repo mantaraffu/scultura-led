@@ -91,3 +91,22 @@ test('messaggi: compaiono dopo un\'azione', async () => {
   await settle();
   assert.equal(root.querySelector('.toast').textContent, 'Scena successiva');
 });
+
+test('dopo collegamento perso e sessione chiusa, un nuovo accesso non mostra l\'avviso di collegamento', async () => {
+  let loggedIn = true;
+  const { root, live } = start({
+    auth: async () => ({ configured: true, loggedIn, lockedUntil: null }),
+    login: async () => ({ ok: true }),
+  });
+  await settle();
+  live.opened[0].onStatus('offline');
+  await settle();
+  assert.match(text(root), /Collegamento al server perso/);
+  live.opened[0].onStatus('denied');
+  await settle();
+  setValue(root.querySelector('#password'), 'password-giusta', 'input');
+  submit(root.querySelector('form.login'));
+  await settle();
+  assert.ok(button(root, 'Opera'));
+  assert.doesNotMatch(text(root), /Collegamento al server perso/);
+});

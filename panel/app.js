@@ -68,6 +68,7 @@ export function App({ api: rawApi = createApi(), connect = connectLive, location
 
   const loggedOut = () => {
     setState(null);
+    setLink('online');
     setAuth((a) => ({ configured: true, lockedUntil: null, ...a, loggedIn: false, error: null }));
   };
   const api = useMemo(() => guarded(rawApi, loggedOut), [rawApi]);
@@ -84,13 +85,15 @@ export function App({ api: rawApi = createApi(), connect = connectLive, location
 
   useEffect(() => {
     if (!auth?.loggedIn) return undefined;
-    api.state().then(setState, () => {});
+    let cancelled = false;
+    setLink('online');
+    api.state().then((s) => { if (!cancelled) setState(s); }, () => {});
     const live = connect({
       url: liveUrl(location),
       onState: setState,
       onStatus: (status) => (status === 'denied' ? loggedOut() : setLink(status)),
     });
-    return () => live.close();
+    return () => { cancelled = true; live.close(); };
   }, [auth?.loggedIn]);
 
   if (auth === null) return html`<p class="loading">Caricamento…</p>`;
