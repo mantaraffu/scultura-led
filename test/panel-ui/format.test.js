@@ -62,3 +62,14 @@ test('avvisi: nessuno quando va tutto bene; poi dal più grave, senza termini te
   assert.deepEqual(alerts(makeState({ vx400: { enabled: false, connected: false }, supervisor: { enabled: false } }), TZ), []);
   assert.equal(alerts(makeState({ renderer: null }), TZ)[0].kind, 'renderer');
 });
+
+test('avvisi: immagine di prova sull\'opera, subito dopo la prova', () => {
+  const s = makeState({
+    renderer: { testPattern: 'columns' },
+    playlist: { status: { trial: { scene: 'orbita.js', params: {}, endsAt: '2026-10-26T10:05:00.000Z' } } },
+    vx400: { connected: false },
+  });
+  const list = alerts(s, TZ);
+  assert.deepEqual(list.map((a) => a.kind), ['trial', 'pattern', 'vx400']);
+  assert.deepEqual(list[1], { kind: 'pattern', level: 'warn', text: "Sull'opera c'è un'immagine di prova" });
+});

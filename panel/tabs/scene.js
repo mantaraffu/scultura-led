@@ -9,6 +9,7 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
   const [editing, setEditing] = useState(null); // indice della voce in prova
   const [params, setParams] = useState({});
   const timer = useRef(null);
+  const trialBox = useRef(null);
   const config = draft.value;
   const items = config.items;
   const byFile = new Map(scenes.map((s) => [s.file, s]));
@@ -25,6 +26,10 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
     }
   }, [playlist.status.trial]);
   useEffect(() => () => clearTimeout(timer.current), []);
+  // Aprendo la prova, il riquadro dei parametri va in vista (sul telefono sta sotto la playlist).
+  useEffect(() => {
+    if (editing !== null) trialBox.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+  }, [editing]);
 
   // Le modifiche partono sempre dalla bozza più recente: due modifiche ravvicinate non si perdono.
   const changeItems = (fn) => draft.set((prev) => {
@@ -122,10 +127,10 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
         <option value="">+ Aggiungi una scena…</option>
         ${scenes.map((s) => html`<option value=${s.file}>${s.name}</option>`)}
       </select>
-      <p class="muted">Tocca il nome di una scena per provarne i parametri sull'opera.</p>
+      ${items.length > 0 ? html`<p class="muted">Tocca il nome di una scena per provarne i parametri sull'opera.</p>` : null}
     </${Card}>
     ${editing !== null && items[editing]
-      ? html`<${Card} title=${`Prova: ${nameOf(items[editing].scene)}`}>
+      ? html`<div ref=${trialBox}><${Card} title=${`Prova: ${nameOf(items[editing].scene)}`}>
           <p class="muted">L'opera mostra questa scena mentre regoli. "Salva nella playlist" tiene i valori; senza modifiche per 5 minuti la prova finisce da sola.</p>
           ${Object.keys(defs).length === 0
             ? html`<p>Questa scena non ha parametri regolabili.</p>`
@@ -135,7 +140,7 @@ export function SceneTab({ state, api, notify, delayMs = 250 }) {
             <button class="ghost" onClick=${cancelTrial}>Annulla la prova</button>
             <button class="primary" onClick=${keepTrial}>Salva nella playlist</button>
           </div>
-        </${Card}>`
+        </${Card}></div>`
       : null}
     ${locked ? null : html`<${SaveBar} dirty=${draft.dirty} busy=${busy} onSave=${() => save()} onCancel=${draft.reset} />`}
   </div>`;

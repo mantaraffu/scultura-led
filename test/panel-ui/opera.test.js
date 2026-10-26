@@ -66,3 +66,9 @@ test('prossima scena e scegli una scena; un errore del server diventa un messagg
   assert.deepEqual(api.calls, [['sceneNext'], ['sceneShow', 'orbita.js']]);
   assert.deepEqual(notes.at(-1), { text: 'scena non trovata: orbita.js', error: true });
 });
+
+test('con l\'opera spenta l\'etichetta della luminosità non ha numero', () => {
+  const off = makeState({ opera: { on: false, brightness: null, origin: 'manual-off', until: null, next: null, manual: { off: '2026-10-26T09:00:00.000Z' } } });
+  assert.equal(show(off).root.querySelector('label[for="luminosita"]').textContent.trim(), 'Luminosità');
+  assert.equal(show(makeState()).root.querySelector('label[for="luminosita"]').textContent.trim(), 'Luminosità 100%');
+});

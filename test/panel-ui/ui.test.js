@@ -73,3 +73,14 @@ test('Card e Rows', () => {
   assert.deepEqual([...root.querySelectorAll('dt')].map((e) => e.textContent), ['Scena', 'Segnale']);
   assert.deepEqual([...root.querySelectorAll('dd')].map((e) => e.textContent), ['Barre', 'adesso']);
 });
+
+test('cursore senza passo dichiarato: passo tondo; intervallo nullo: passo libero', () => {
+  const root = mount(html`<div>
+    <${ParamControl} name="speed" def=${{ type: 'number', label: 'Velocità', min: 0.1, max: 3, step: null, unit: null, default: 1 }} value=${1} onChange=${() => {}} />
+    <${ParamControl} name="big" def=${{ type: 'number', label: 'Grande', min: 0, max: 5000, unit: null, default: 1 }} value=${1} onChange=${() => {}} />
+    <${ParamControl} name="flat" def=${{ type: 'number', label: 'Fermo', min: 2, max: 2, step: null, unit: null, default: 2 }} value=${2} onChange=${() => {}} />
+  </div>`);
+  assert.equal(root.querySelector('#param-speed').getAttribute('step'), '0.01');
+  assert.equal(root.querySelector('#param-big').getAttribute('step'), '10');
+  assert.equal(root.querySelector('#param-flat').getAttribute('step'), 'any');
+});

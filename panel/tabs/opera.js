@@ -36,7 +36,7 @@ export function OperaTab({ state, api, notify }) {
             onConfirm=${() => run(api.operaOff, 'Opera spenta')} />`
         : html`<button class="big ok" onClick=${() => run(api.operaOn, 'Opera riaccesa')}>Riaccendi l'opera</button>`}
       <${Card} title=${null}>
-        <label for="luminosita">Luminosità ${shown}%</label>
+        <label for="luminosita">${opera.on ? `Luminosità ${shown}%` : 'Luminosità'}</label>
         <input id="luminosita" type="range" min="0" max="100" step="5" value=${shown} disabled=${!opera.on}
           onInput=${(e) => setLevel(Number(e.target.value) / 100)}
           onChange=${(e) => {

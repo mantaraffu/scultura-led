@@ -63,6 +63,7 @@ export function alerts(state, timezone) {
     out.push({ kind: 'off', level: 'danger', text: `Opera spenta a mano dalle ${clock(state.opera.manual.off, timezone)}` });
   }
   if (state.playlist.status.trial) out.push({ kind: 'trial', level: 'warn', text: 'In prova: modifiche non salvate' });
+  if (state.renderer?.testPattern) out.push({ kind: 'pattern', level: 'warn', text: "Sull'opera c'è un'immagine di prova" });
   const beat = state.renderer?.lastHeartbeat;
   if (!beat || Date.parse(state.generatedAt) - Date.parse(beat) > SILENT_MS) {
     out.push({ kind: 'renderer', level: 'warn', text: "L'opera non risponde: nessun segnale dalla pagina che la disegna" });

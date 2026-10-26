@@ -55,6 +55,7 @@ function Alerts({ state, api, notify }) {
     <span>${a.text}</span>
     ${a.kind === 'off' ? html`<button class="ok" onClick=${() => act(api.operaOn, 'Opera riaccesa')}>Riaccendi</button>` : null}
     ${a.kind === 'trial' ? html`<button class="ghost" onClick=${() => act(api.trialEnd, 'Prova annullata')}>Annulla la prova</button>` : null}
+    ${a.kind === 'pattern' ? html`<button class="ghost" onClick=${() => act(() => api.testPattern('app', null), 'Immagine di prova tolta')}>Togli</button>` : null}
   </div>`);
 }
 

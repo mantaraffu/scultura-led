@@ -202,3 +202,13 @@ test('cambiare scheda non perde la bozza degli orari', () => withFetch(async () 
   assert.ok(button(root, 'Salva'));
   assert.ok(root.querySelector('button[aria-label^="sabato 31: Evento"]'));
 }));
+
+test('avviso dell\'immagine di prova: "Togli" la toglie', async () => {
+  const { root, api } = start({ state: async () => makeState({ renderer: { testPattern: 'columns' } }) });
+  await settle();
+  assert.match(text(root), /Sull'opera c'è un'immagine di prova/);
+  click(button(root, 'Togli'));
+  await settle();
+  assert.deepEqual(api.calls.at(-1), ['testPattern', 'app', null]);
+  assert.equal(root.querySelector('.toast').textContent, 'Immagine di prova tolta');
+});

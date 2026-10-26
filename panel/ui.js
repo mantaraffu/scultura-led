@@ -41,6 +41,9 @@ export function Toggle({ checked, label, onChange, disabled = false }) {
   </label>`;
 }
 
+// Passo "tondo" quando la scena non lo dichiara: circa un centesimo dell'intervallo (0.1–3 → 0.01).
+const roundStep = (min, max) => (max > min ? 10 ** Math.floor(Math.log10((max - min) / 100)) : 'any');
+
 const fmt = (v) => (Number.isInteger(v) ? String(v) : String(Number(v.toFixed(2))));
 
 // Controllo guidato di un parametro dichiarato dalla scena (spec del pannello §3.1).
@@ -48,7 +51,7 @@ export function ParamControl({ name, def, value, onChange }) {
   const id = `param-${name}`;
   const label = html`<label for=${id}>${def.label}</label>`;
   if (def.type === 'number' && def.min !== null && def.max !== null) {
-    const step = def.step ?? (def.max - def.min) / 100;
+    const step = def.step ?? roundStep(def.min, def.max);
     return html`<div class="param">${label}
       <div class="row">
         <input id=${id} type="range" min=${def.min} max=${def.max} step=${step} value=${value}

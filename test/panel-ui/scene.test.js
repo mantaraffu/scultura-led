@@ -175,3 +175,23 @@ test('il riquadro resta aperto se il server non ha mai confermato la prova', asy
   assert.match(text(host), /Prova: Barre/);
   render(null, host);
 });
+
+test('aprendo la prova il riquadro va in vista; il suggerimento c\'è solo con voci nella playlist', async () => {
+  const proto = window.HTMLElement.prototype;
+  const scrolled = [];
+  proto.scrollIntoView = function scrollIntoView(opts) { scrolled.push([this, opts]); };
+  try {
+    const { root } = show(makeState());
+    assert.match(text(root), /Tocca il nome di una scena/);
+    assert.deepEqual(scrolled, []);
+    click(items(root)[1].querySelector('.name'));
+    await settle();
+    assert.equal(scrolled.length, 1);
+    assert.match(scrolled[0][0].textContent, /Prova: Orbita/);
+    assert.deepEqual(scrolled[0][1], { block: 'start', behavior: 'smooth' });
+  } finally {
+    delete proto.scrollIntoView;
+  }
+  const empty = show(makeState({ playlist: { config: { items: [] } } }));
+  assert.doesNotMatch(text(empty.root), /Tocca il nome di una scena/);
+});
