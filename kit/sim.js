@@ -48,35 +48,9 @@ export function createClock({ now = () => Date.now(), speed = 1, paused = false 
 
 const copyAggregate = (agg) => (agg ? { ...agg, history: Array.isArray(agg.history) ? agg.history.slice() : [] } : null);
 
-// Dati simulati nel browser con lo stesso ciclo giorno/notte del server. Orologio e ritocchi
-// sono separati dal `data` dell'opera: le scene vedono sempre copie.
-export async function createSim({
-  metrics, clock = createClock(), random = Math.random, sensors = SENSORS,
-  simulator = createSimulator, historyMs = DAY_MS,
-} = {}) {
-  if (!metrics || typeof metrics !== 'object' || Array.isArray(metrics)) throw new Error('metrics mancante');
-  const data = createData({ now: () => clock.now() });
+// Ritocchi e copie difensive: le scene non devono poter modificare i dati veri.
+function manualData({ metrics, data }) {
   const overrides = new Map();
-  const end = clock.now();
-  const start = end - historyMs;
-  let at = start;
-  const source = simulator({ metrics, sensors, random, now: () => at });
-  const first = [];
-  for (at = start; at <= end; at += STEP_MS) first.push(...(await source.poll()));
-  data.load({ metrics, staleAfterMinutes: {}, readings: first });
-  let nextAt = end + STEP_MS;
-
-  async function tick() {
-    let added = false;
-    const now = clock.now();
-    while (nextAt <= now) {
-      at = nextAt;
-      data.add(await source.poll());
-      nextAt += STEP_MS;
-      added = true;
-    }
-    return added;
-  }
 
   function withOverride(metric, agg) {
     const patch = overrides.get(metric);
@@ -99,18 +73,14 @@ export async function createSim({
     return base;
   }
 
-  const view = {
-    get(metric, sensor) {
-      if (!Object.hasOwn(metrics, metric)) return null;
-      return withOverride(metric, data.get(metric, sensor));
-    },
-    list: () => Object.keys(metrics).sort(),
-  };
-
   return {
-    data: view,
-    clock,
-    tick,
+    data: {
+      get(metric, sensor) {
+        if (!Object.hasOwn(metrics, metric)) return null;
+        return withOverride(metric, data.get(metric, sensor));
+      },
+      list: () => Object.keys(metrics).sort(),
+    },
     setOverride(metric, patch = {}) {
       if (!Object.hasOwn(metrics, metric)) throw new Error(`grandezza sconosciuta: ${metric}`);
       if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('ritocco non valido');
@@ -125,5 +95,81 @@ export async function createSim({
       overrides.delete(metric);
     },
     overrides: () => Object.fromEntries([...overrides].map(([k, v]) => [k, { ...v }])),
+  };
+}
+
+// Dati simulati nel browser con lo stesso ciclo giorno/notte del server. Orologio e ritocchi
+// sono separati dal `data` dell'opera: le scene vedono sempre copie.
+export async function createSim({
+  metrics, clock = createClock(), random = Math.random, sensors = SENSORS,
+  simulator = createSimulator, historyMs = DAY_MS,
+} = {}) {
+  if (!metrics || typeof metrics !== 'object' || Array.isArray(metrics)) throw new Error('metrics mancante');
+  const data = createData({ now: () => clock.now() });
+  const end = clock.now();
+  const start = end - historyMs;
+  let at = start;
+  const source = simulator({ metrics, sensors, random, now: () => at });
+  const first = [];
+  for (at = start; at <= end; at += STEP_MS) first.push(...(await source.poll()));
+  data.load({ metrics, staleAfterMinutes: {}, readings: first });
+  let nextAt = end + STEP_MS;
+
+  async function tick() {
+    let added = false;
+    const now = clock.now();
+    while (nextAt <= now) {
+      at = nextAt;
+      data.add(await source.poll());
+      nextAt += STEP_MS;
+      added = true;
+    }
+    return added;
+  }
+
+  return { ...manualData({ metrics, data }), clock, tick };
+}
+
+function defaultServerUrl() {
+  const loc = globalThis.location;
+  if (!loc?.host) return '/ws';
+  return `${loc.protocol === 'https:' ? 'wss:' : 'ws:'}//${loc.host}/ws`;
+}
+
+// Stessa interfaccia di createSim, ma le letture arrivano dal server (`/ws` senza ruolo):
+// snapshot alla connessione, poi messaggi `reading`. I ritocchi restano locali al browser.
+export async function createServerSim({
+  metrics, clock = createClock(), url = defaultServerUrl(),
+  WebSocketClass = globalThis.WebSocket,
+} = {}) {
+  if (!metrics || typeof metrics !== 'object' || Array.isArray(metrics)) throw new Error('metrics mancante');
+  if (typeof WebSocketClass !== 'function') throw new Error('WebSocket non disponibile');
+  const data = createData({ now: () => clock.now() });
+  const manual = manualData({ metrics, data });
+  const socket = new WebSocketClass(url);
+  const listen = (type, fn) => {
+    if (typeof socket.addEventListener === 'function') socket.addEventListener(type, fn);
+    else socket[`on${type}`] = fn;
+  };
+  listen('message', (event) => {
+    let msg;
+    try {
+      msg = JSON.parse(event?.data ?? event);
+    } catch {
+      return;
+    }
+    if (msg?.type === 'snapshot') {
+      data.load({ metrics: msg.metrics ?? metrics, staleAfterMinutes: msg.staleAfterMinutes, readings: msg.readings });
+    } else if (msg?.type === 'reading') {
+      data.add(msg.readings);
+    }
+  });
+  return {
+    ...manual,
+    clock,
+    tick: async () => false,
+    close() {
+      try { socket.close(); } catch { /* giA� chiuso */ }
+    },
   };
 }

@@ -79,13 +79,20 @@ export function App({
     if (!metrics) return undefined;
     let off = false;
     Promise.resolve(simFactory({ metrics })).then((created) => {
-      if (off) return;
+      if (off) {
+        created?.close?.();
+        return;
+      }
       simRef.current = created;
       probeRef.current = createProbe({ metrics });
       setSim(created);
       setReady(true);
-    }, (err) => { if (!off) setError({ text: `Dati simulati non disponibili: ${err.message}`, line: null }); });
-    return () => { off = true; };
+    }, (err) => { if (!off) setError({ text: `Dati non disponibili: ${err.message}`, line: null }); });
+    return () => {
+      off = true;
+      simRef.current?.close?.();
+      simRef.current = null;
+    };
   }, [metrics, simFactory]);
 
   useEffect(() => {

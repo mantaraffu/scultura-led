@@ -63,7 +63,7 @@ export function createApp({
   configDir, dataDir, rootDir = join(configDir, '..'), sourcesFile = 'sources.json',
   vx400File = 'vx400.json', vx400Options = {},
   scheduleFile = 'schedule.json', scheduleTickMs = 30000,
-  playlistFile = 'playlist.json', scenesDir: scenesDirOption = null,
+  playlistFile = 'playlist.json', scenesDir: scenesDirOption = null, kitDir = null,
   supervisorFile = 'supervisor.json', supervisorOptions = {},
   adminFile = 'admin.json', panelFile = 'panel.json',
   panelPushMs = 1000, port = 8080, now = () => Date.now(), log = console, sourceFactory = createSource,
@@ -133,6 +133,7 @@ export function createApp({
     '/panel/': join(rootDir, 'panel'),
     '/vendor/htm/': join(rootDir, 'node_modules', 'htm', 'preact'),
   };
+  if (kitDir) mounts['/kit/'] = kitDir;
 
   mkdirSync(dataDir, { recursive: true });
   const store = createStore({ path: join(dataDir, 'store.db'), metrics, staleAfterMinutes, now });
@@ -247,6 +248,10 @@ export function createApp({
       if (file) {
         res.writeHead(200, { 'content-type': file.type, 'cache-control': 'no-cache' });
         return res.end(file.body);
+      }
+      if (kitDir && pathname.startsWith('/kit/') && !existsSync(join(kitDir, 'index.html'))) {
+        res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
+        return res.end('Il kit non è ancora costruito: lancia npm run kit:build.');
       }
     }
     return send(404, { error: 'non trovato' });

@@ -48,6 +48,7 @@ try {
     vx400File: process.env.SCULTURA_VX400 ?? 'vx400.json',
     supervisorFile: process.env.SCULTURA_SUPERVISOR ?? 'supervisor.json',
     rootDir: root,
+    kitDir: process.env.SCULTURA_KIT === '1' ? resolve(root, 'kit', 'dist') : null,
     port: Number(process.env.PORT ?? 8080),
     log,
   });
