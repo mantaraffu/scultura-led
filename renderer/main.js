@@ -4,6 +4,9 @@ import { createData } from './data.js';
 import { createEngine, FALLBACK } from './engine.js';
 import { buildCatalog } from './catalog.js';
 
+// Nel kit osservA() mostra la catena dato => variabile => forma; sull'opera non fa nulla.
+globalThis.osserva ??= () => {};
+
 const query = new URLSearchParams(location.search);
 const token = query.get('token'); // codice dato dal supervisore a questo Chrome
 const data = createData();

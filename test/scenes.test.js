@@ -9,7 +9,13 @@ const dir = new URL('../scenes/', import.meta.url);
 const files = readdirSync(dir).filter((f) => f.endsWith('.js') && !f.startsWith('.') && !f.startsWith('_'));
 const sample = { value: 20, norm: 0.5, unit: '°C', stale: false, ageMinutes: 1, trend: null, history: [] };
 
+globalThis.osserva = () => {};
+
 test('c\'è almeno una scena', () => assert.ok(files.length > 0));
+
+test('osserva() è disponibile anche senza kit e non lancia', () => {
+  assert.doesNotThrow(() => globalThis.osserva('prova', 1));
+});
 
 for (const file of files) {
   test(`${file}: rispetta l'API e disegna con e senza dati`, async () => {

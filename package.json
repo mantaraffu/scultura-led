@@ -7,8 +7,8 @@
   },
   "scripts": {
     "start": "node server/main.js",
-    "dev": "SCULTURA_SOURCES=sources.dev.json SCULTURA_VX400=vx400.dev.json SCULTURA_SUPERVISOR=supervisor.dev.json SCULTURA_DATA=data/dev SCULTURA_LOGS=logs/dev PORT=8099 node server/main.js",
-    "dev:soak": "SCULTURA_SOURCES=sources.dev.json SCULTURA_VX400=vx400.dev.json SCULTURA_SUPERVISOR=supervisor.soak.json SCULTURA_DATA=data/dev SCULTURA_LOGS=logs/dev PORT=8099 node server/main.js",
+    "dev": "SCULTURA_SOURCES=sources.dev.json SCULTURA_VX400=vx400.dev.json SCULTURA_SUPERVISOR=supervisor.dev.json SCULTURA_DATA=data/dev SCULTURA_LOGS=logs/dev SCULTURA_KIT=1 PORT=8099 node server/main.js",
+    "dev:soak": "SCULTURA_SOURCES=sources.dev.json SCULTURA_VX400=vx400.dev.json SCULTURA_SUPERVISOR=supervisor.soak.json SCULTURA_DATA=data/dev SCULTURA_LOGS=logs/dev SCULTURA_KIT=1 PORT=8099 node server/main.js",
     "cmd": "node server/tools/cmd.js",
     "cmd:dev": "PORT=8099 node server/tools/cmd.js",
     "password": "node server/tools/password.js",
@@ -16,10 +16,13 @@
     "vx400:check": "node server/tools/vx400-check.js",
     "soak": "node server/tools/soak.js",
     "test": "node --test",
-    "widata:check": "node server/tools/widata-check.js"
+    "widata:check": "node server/tools/widata-check.js",
+    "kit:build": "node server/tools/kit-build.js"
   },
   "dependencies": {
+    "acorn": "8.19.0",
     "better-sqlite3": "^13.0.3",
+    "codemirror": "5.65.21",
     "htm": "3.1.1",
     "p5": "1.11.13",
     "suncalc": "1.9.0",
@@ -29,6 +32,10 @@
     "jsdom": "30.1.2"
   },
   "imports": {
-    "#preact": "htm/preact/standalone"
+    "#acorn": "acorn",
+    "#preact": "htm/preact/standalone",
+    "#renderer/*": "./renderer/*",
+    "#shared/*": "./shared/*",
+    "#sim": "./server/sources/simulator.js"
   }
 }
