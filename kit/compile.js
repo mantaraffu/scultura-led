@@ -100,6 +100,9 @@ export async function compileScene(src, { url = globalThis.URL } = {}) {
     const href = url.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     try {
       return await import(/* webpackIgnore: true */ href);
+    } catch (err) {
+      // Node con un DOM finto (jsdom) non sa importare blob:; il browser sì.
+      if (!/blob:|protocol ['"]?blob/i.test(String(err?.message ?? err))) throw err;
     } finally {
       url.revokeObjectURL?.(href);
     }

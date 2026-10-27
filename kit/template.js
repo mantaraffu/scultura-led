@@ -1,4 +1,4 @@
-export default {
+export const TEMPLATE_SOURCE = `export default {
   name: 'La mia scena',
   author: '',
   space: 'strip',
@@ -25,3 +25,6 @@ export default {
     osservA('altezza', altezza);
   },
 };
+`;
+
+export default TEMPLATE_SOURCE;
