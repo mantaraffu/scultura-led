@@ -59,7 +59,8 @@ export function translateError(err, { p5Names = P5_NAMES, metrics = [] } = {}) {
     : lineFromStack(err?.stack);
   const line = at?.line ?? null;
   const column = at?.column ?? null;
-  const known = [...p5Names, ...CTX_NAMES, ...DATA_NAMES, ...EXTRA_NAMES, ...metrics];
+  const known = [...p5Names, ...CTX_NAMES, ...DATA_NAMES, ...EXTRA_NAMES,
+    ...(Array.isArray(metrics) ? metrics : Object.keys(metrics ?? {}))];
   const reply = (text, suggestion = null) => ({ text, line, column, suggestion, raw });
 
   if (/ciclo infinito|__guard|too many iterations|loop guard/i.test(raw)) {
