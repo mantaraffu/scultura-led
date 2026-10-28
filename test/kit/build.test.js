@@ -45,9 +45,16 @@ test('la build copia il kit, i moduli dell\'opera e solo le metriche pubbliche',
       'vendor/codemirror/codemirror.js', 'vendor/codemirror/codemirror.css',
       'vendor/codemirror/addon/edit/closebrackets.js', 'vendor/codemirror/addon/edit/matchbrackets.js',
       'vendor/codemirror/mode/javascript.js',
+      'vendor/three/three.module.js', 'vendor/three/three.core.js', 'vendor/three/OrbitControls.js',
+      'preview.js', 'panels/view3d.js',
     ]) {
       assert.ok(built.includes(file), file);
     }
+
+    // Del renderer si pubblica solo quello che il kit importa: non il collegamento
+    // al server, non i pattern di prova, non la pagina dell'opera.
+    const renderer = built.filter((f) => f.startsWith('lib/renderer/')).sort();
+    assert.deepEqual(renderer, ['lib/renderer/context.js', 'lib/renderer/data.js']);
 
     assert.equal(readFileSync(join(dirs.outDir, 'lib', 'shared', 'layout.js'), 'utf8'), readFileSync(join(rootDir, 'shared', 'layout.js'), 'utf8'));
     assert.equal(readFileSync(join(dirs.outDir, 'lib', 'renderer', 'data.js'), 'utf8'), readFileSync(join(rootDir, 'renderer', 'data.js'), 'utf8'));
@@ -79,6 +86,18 @@ test('la build copia il kit, i moduli dell\'opera e solo le metriche pubbliche',
   } finally {
     rmSync(dirs.root, { recursive: true, force: true });
   }
+});
+
+test('kit/index.html: import map e fogli di stile coerenti con la build', () => {
+  const html = readFileSync(join(rootDir, 'kit', 'index.html'), 'utf8');
+  const map = JSON.parse(html.match(/<script type="importmap">([\s\S]*?)<\/script>/)[1]);
+  assert.deepEqual(map, KIT_IMPORT_MAP, 'la pagina sorgente punta dove punta la build');
+  // Il foglio del kit deve venire dopo quello di CodeMirror, altrimenti l'editor resta chiaro.
+  const fogli = [...html.matchAll(/<link[^>]+href="([^"]+\.css)"/g)].map((m) => m[1]);
+  assert.ok(
+    fogli.findIndex((f) => f.includes('codemirror')) < fogli.findIndex((f) => f.endsWith('style.css')),
+    `style.css va caricato dopo codemirror.css: ${fogli.join(', ')}`,
+  );
 });
 
 test('la build rifiuta una scena fuori da scenes/', async () => {

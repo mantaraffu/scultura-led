@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compileScene, parseScene, lineFromStack } from '../../kit/compile.js';
 
-test.before(() => { globalThis.__kitGuard = () => false; });
+test.before(() => { globalThis.__kitGuard = () => {}; });
 test.after(() => { delete globalThis.__kitGuard; });
 
 test('compile: carica un modulo scena e ne legge il default', async () => {
@@ -11,25 +11,40 @@ test('compile: carica un modulo scena e ne legge il default', async () => {
   assert.equal(mod.default.draw(), 7);
 });
 
-test('compile: la guardia entra nei cicli e ne esce quando scatta', async () => {
-  const mod = await compileScene(`
-    export default {
-      draw() {
-        let n = 0;
-        for (let i = 0; i < 3; i++) n++;
-        while (n < 5) n++;
-        return n;
-      },
-    };
-  `);
-  assert.equal(mod.default.draw(), 5);
-
-  globalThis.__kitGuard = () => true;
+test('compile: la guardia entra in ogni ciclo e ferma la scena quando lancia', async () => {
+  let giri = 0;
+  globalThis.__kitGuard = () => { giri++; };
   try {
+    const mod = await compileScene(`
+      export default {
+        draw() {
+          let n = 0;
+          for (let i = 0; i < 3; i++) n++;
+          while (n < 5) n++;
+          do { n++; } while (n < 6);
+          for (let i = 0; i < 2; i++) n++;
+          return n;
+        },
+      };
+    `);
+    assert.equal(mod.default.draw(), 8);
+    assert.equal(giri, 3 + 2 + 1 + 2, 'la guardia conta un giro per ogni giro di ciclo');
+
+    globalThis.__kitGuard = () => { throw new Error('un ciclo gira da troppo tempo'); };
     const stop = await compileScene('export default { draw() { while (true) {} return 1; } };');
-    assert.equal(stop.default.draw(), 1);
+    assert.throws(() => stop.default.draw(), /gira da troppo tempo/);
   } finally {
-    globalThis.__kitGuard = () => false;
+    globalThis.__kitGuard = () => {};
+  }
+});
+
+test('compile: la guardia non sposta i numeri di riga', async () => {
+  const mod = await compileScene('export default {\n  draw() {\n    for (let i = 0; i < 1; i++) nope();\n  },\n};');
+  try {
+    mod.default.draw();
+    assert.fail('doveva lanciare');
+  } catch (err) {
+    assert.equal(lineFromStack(err.stack)?.line, 3, err.stack);
   }
 });
 

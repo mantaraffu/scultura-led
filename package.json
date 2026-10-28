@@ -26,6 +26,7 @@
     "htm": "3.1.1",
     "p5": "1.11.13",
     "suncalc": "1.9.0",
+    "three": "0.186.1",
     "ws": "^8.22.0"
   },
   "devDependencies": {
@@ -36,6 +37,8 @@
     "#preact": "htm/preact/standalone",
     "#renderer/*": "./renderer/*",
     "#shared/*": "./shared/*",
-    "#sim": "./server/sources/simulator.js"
+    "#sim": "./server/sources/simulator.js",
+    "#three": "three",
+    "#three/controls": "three/examples/jsm/controls/OrbitControls.js"
   }
 }

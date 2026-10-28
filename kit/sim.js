@@ -169,7 +169,7 @@ export async function createServerSim({
     clock,
     tick: async () => false,
     close() {
-      try { socket.close(); } catch { /* giA� chiuso */ }
+      try { socket.close(); } catch { /* era già chiusa */ }
     },
   };
 }

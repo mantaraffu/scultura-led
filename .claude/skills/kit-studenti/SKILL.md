@@ -18,7 +18,8 @@ Leggi 1 e 2 prima di toccare codice. Se esiste il piano (`docs/superpowers/plans
 - **Stesso motore dell'opera**: il kit importa i moduli condivisi così come sono. Mai copiarli e modificarli. Se un modulo condiviso cambia, i test dell'opera devono restare verdi.
 - **Niente CDN**: tutte le librerie dentro il sito costruito, versioni esatte in `package.json` (senza `^`).
 - **Niente segreti nel kit**: mai `config/` (solo i campi pubblici di `metrics.json`), mai `data/`, `logs/`, credenziali, indirizzi IP. Non leggere, stampare o creare `config/widata.json`. Non creare né lasciare `config/admin.json`.
-- **Il kit non si blocca**: guardia dei cicli inserita con acorn senza cambiare i numeri di riga; errori della scena presi e mostrati, mai propagati.
+- **Il kit non si blocca**: guardia dei cicli inserita con acorn senza cambiare i numeri di riga; errori della scena presi e mostrati, mai propagati. La guardia conta il **tempo** (2 s per fotogramma), non i giri: una scena che tocca ogni pixel ne fa 458 752 ed è lecita.
+- **"Controlla la scena" non assolve una scena rotta**: le rotture viste durante le prove (dato mancante, dato vecchio) entrano nel verdetto con la prova che le ha causate e la riga.
 - **`osserva()`** sull'opera è una funzione vuota (`globalThis.osserva ??= () => {}` in `renderer/main.js`).
 - **Italiano semplice** in ogni testo visibile: lo leggono studenti che programmano poco. Errori = cosa è successo + cosa fare + riga.
 - **Sicurezza durante lo sviluppo**: non lanciare `npm start` (contatta WiData e accende la supervisione). Usare `npm run dev`. Nessun VX400 reale, nessun Chrome/launchctl/sudo/spegnimento nei test.
@@ -26,8 +27,12 @@ Leggi 1 e 2 prima di toccare codice. Se esiste il piano (`docs/superpowers/plans
 
 ## Ordine dei lavori
 
-6a: `osserva()` sull'opera → dati simulati (`sim.js`) → compilazione (`compile.js`) → esecuzione (`stage.js`) → registrazione (`probe.js`) → errori in italiano (`errors.js`) → controlli (`check.js`) → interfaccia → build e `/kit/` → prove a mano.
-6b: vista 3D → modello e 8 esempi → guida → collaudo → pubblicazione.
+6a (fatto): `osserva()` sull'opera → dati simulati (`sim.js`) → compilazione (`compile.js`) → esecuzione (`stage.js`) → registrazione (`probe.js`) → errori in italiano (`errors.js`) → controlli (`check.js`) → interfaccia → build e `/kit/` → prove a mano → anteprima condivisa (`preview.js`) e vista 3D (`panels/view3d.js`).
+6b: modello e 8 esempi → guida → collaudo → pubblicazione.
+
+Quello che la vista mostra passa tutto da `kit/preview.js`: una sola striscia 512×896
+composta con `sourceCopies` di `shared/layout.js`, al massimo 30 volte al secondo. Chi
+deve disegnare (ritagli delle facce, vista 3D) si iscrive lì; non si compone due volte.
 
 Lavorare su un ramo (`kit-6a`, `kit-6b`), non su `main`. Una cosa alla volta, test prima del codice.
 

@@ -39,12 +39,13 @@ kit/
   check.js            controlli di formato e "Controlla la scena"
   sim.js              dati simulati nel browser: orologio virtuale, ritocchi a mano
   probe.js            registrazione di data.get() e osserva(): cosa legge la scena e dove
+  preview.js          striscia 512x896 composta con sourceCopies + orologio a 30 fps
   panels/
     data.js           sezione Dati
     params.js         cursori dei parametri (dalla dichiarazione params)
     time.js           pausa, ×1 ×10 ×60
-    flat.js           tela piatta ingrandita (strip con le colonne, panorama con le finestre)
-    view3d.js         (6b) vista 3D
+    flat.js           tela piatta ingrandita (strip con le colonne, panorama con le finestre) e i 4 ritagli
+    view3d.js         vista 3D: geometria della scultura, three.js, viste rapide
   esempi/             (6b) 01-respiro.js … 08-storico.js
   guida.html          (6b) la guida delle scene come pagina
 server/tools/kit-build.js     npm run kit:build  → kit/dist/
@@ -77,7 +78,7 @@ I moduli condivisi importano `../shared/…`: la build mantiene le stesse posizi
 |---|---|---|
 | `codemirror@5.65.x` | editor con numeri di riga e colori | versione 5: file singolo, niente compilazione; serve `lib/codemirror.js`, `mode/javascript`, `addon/edit/matchbrackets` e `closebrackets`, un tema scuro |
 | `acorn@8.x` | analisi del codice dello studente | errori di sintassi con riga e colonna, guardia dei cicli |
-| `three@0.1xx` (6b) | vista 3D | modulo ES + `examples/jsm/controls/OrbitControls.js` |
+| `three@0.186.1` | vista 3D | modulo ES; la build copia `three.module.js`, `three.core.js` (importato dal primo) e `examples/jsm/controls/OrbitControls.js`. Nell'import map serve anche `"three"` nudo: OrbitControls importa per nome |
 
 Fissare la versione esatta disponibile al momento e annotarla nelle note di esecuzione del piano. p5 resta `1.11.13`, htm/Preact come nel pannello.
 
@@ -112,6 +113,13 @@ Ogni passo è un'unità con i suoi test. Ordine consigliato.
 - Riga degli errori d'esecuzione: dallo `stack` cercare l'URL `blob:` e leggere `:riga:colonna`. Test con stack di Chrome, Firefox e Safari (formati diversi).
 
 ### 5.4 Esecuzione (`kit/stage.js`)
+
+> **Guardia dei cicli, come è fatta davvero.** `compile.js` mette `__guard();` come prima
+> istruzione dentro ogni `for`/`while`/`do`, senza andare a capo (i numeri di riga restano
+> quelli dello studente). La guardia conta il **tempo**, non i giri: `createGuard()` in
+> `stage.js` guarda l'orologio ogni 4096 giri e lancia se il fotogramma dura più di 2 s
+> (`TURN_LIMIT_MS`). Contare i giri non va bene: una scena che tocca ogni pixel ne fa
+> 458 752 ed è lecita, solo fitta.
 
 - Una istanza p5 (`new p5(sketch, contenitore)`), tela 512×896 (o 2304×896 in panorama, mostrata con le finestre), `pixelDensity(1)`, `frameRate(60)`.
 - Come il motore dell'opera: `ctx = makeContext({ p, layout: resolveLayout({}), space, params: resolveParams(scene.params, valori) })`; `ctx.time` in secondi dall'avvio della scena; `scene.setup?.(p, ctx)`; a ogni fotogramma `scene.draw(p, ctx, data)`.
@@ -162,6 +170,11 @@ Controlli statici sul modulo caricato (avvisi gialli, non bloccano l'esecuzione)
 2. ritocchi automatici: ogni grandezza usata provata con dato mancante e con dato vecchio (1 s ciascuno);
 3. esito: **"Pronta da inviare"** oppure l'elenco delle cose da correggere (errori, fps medi sotto 30, avvisi di formato). Con l'esito, le istruzioni per inviare il file all'autore: testo fisso nella pagina, senza indirizzi e-mail (il canale lo comunica l'autore in aula).
 
+**Le rotture viste mentre girava contano.** `verdict()` prende anche `runtime`: ogni volta che
+la scena si ferma durante una prova, si annota *in quale prova* ("senza il dato PM10") con la
+riga, si fa ripartire la scena e si continua. Senza questo, una scena che si rompe appena un
+sensore sparisce — il caso più probabile sull'opera — riceveva "Pronta da inviare".
+
 ### 5.8 Interfaccia (`kit/app.js`, `editor.js`, `panels/*`)
 
 - Preact+htm come il pannello (`#preact` nell'import map). Stessi colori e controlli di `panel/style.css` (variabili `:root` copiate in `kit/style.css`, non importate dal pannello: il kit è un sito separato).
@@ -183,12 +196,23 @@ Controlli statici sul modulo caricato (avvisi gialli, non bloccano l'esecuzione)
 - `npm run kit:build`, poi servire `kit/dist/` con un server statico qualsiasi e aprire nel browser (Chrome, Safari, Firefox; e un telefono).
 - Partire dal modello, cambiare un colore, legare la dimensione a `pm10`, osservare la variabile, muovere il cursore del dato: tela e variabile cambiano insieme.
 - Errore voluto (`fil(255)`), ciclo infinito voluto (`while(true){}`): la pagina resta viva, l'errore è in italiano con la riga.
+- Scena fitta ma lecita (due cicli annidati su 512×896 = 458 752 giri): **non** deve essere scambiata per un ciclo infinito.
+- Vista 3D: la scena si vede sulle quattro facce, le viste rapide cambiano punto di vista, dall'alto si vede la X delle tavole; in `panorama` i quattro ritagli mostrano quello che finisce su ogni faccia.
+- Scena che legge un dato senza riparo (`data.get('pm10').norm`): "Controlla la scena" **non** deve dire "Pronta da inviare".
 - Controlla la scena, Salva, riaprire il file salvato.
 - Copiare il file in `scenes/` con `npm run dev` acceso: la scena compare nel pannello e gira come nel kit.
 
 ## 6. Parte 6b — passi
 
-### 6.1 Vista 3D (`kit/panels/view3d.js`)
+### 6.1 Vista 3D (`kit/panels/view3d.js`) — **fatta nel 6a** (28 ottobre 2026)
+
+> Com'è venuta: `facePlacement()`, `facePanels()` e `quickViews()` sono funzioni pure
+> (test in `test/kit/view3d.test.js`); three.js si carica solo quando serve, con `import()`.
+> Ogni faccia è fatta dei **quattro pannelli veri** presi da `panels()` di `shared/layout.js`,
+> quindi segue `smallPanel` e mostra le giunzioni. La texture è la striscia composta da
+> `kit/preview.js`, la stessa che alimenta i quattro ritagli della tela piatta: una
+> composizione sola per fotogramma, al massimo 30 al secondo, ferma quando la scheda Vista
+> non si vede. Nella scheda Vista c'è l'interruttore **Sulla scultura · Tela piatta**.
 
 - three.js, scena con sfondo scuro, una luce ambiente e una direzionale debole; le facce LED **non** sono illuminate: `MeshBasicMaterial` (emettono luce).
 - Geometria (mm → unità three 1:1000), dalla documentazione tecnica Artifact SRL (rev. 09, 15/06/2026, tavole 2, 5, 6, 7, 9; vedi il riquadro sotto):

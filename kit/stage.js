@@ -3,19 +3,34 @@ import { resolveLayout, spaceSize } from '#shared/layout.js';
 import { resolveParams } from '#shared/params.js';
 import { translateError } from './errors.js';
 
-const MAX_LOOPS = 200000;
-let loops = 0;
+// Un fotogramma può durare al massimo due secondi: conta il tempo, non i giri.
+// Una scena che tocca ogni pixel fa mezzo milione di giri ed è lecita; un ciclo
+// che non finisce si riconosce perché il tempo scade.
+export const TURN_LIMIT_MS = 2000;
+const CHECK_EVERY = 4096; // guardare l'orologio a ogni giro costerebbe più del ciclo
 
-function guard() {
-  loops++;
-  if (loops > MAX_LOOPS) {
-    loops = 0;
-    throw new Error('ciclo infinito');
-  }
-  return false;
+export function createGuard({ now = () => (globalThis.performance?.now?.() ?? Date.now()), limitMs = TURN_LIMIT_MS } = {}) {
+  let count = 0;
+  let deadline = Infinity;
+  return {
+    begin() {
+      count = 0;
+      deadline = now() + limitMs;
+    },
+    guard() {
+      count++;
+      if (count % CHECK_EVERY !== 0) return false;
+      if (now() > deadline) {
+        deadline = Infinity;
+        throw new Error('un ciclo gira da troppo tempo');
+      }
+      return false;
+    },
+  };
 }
 
-globalThis.__kitGuard ??= guard;
+const sceneGuard = createGuard();
+globalThis.__kitGuard ??= sceneGuard.guard;
 
 // Una sola istanza p5 alla volta. La scena può fermarsi per un errore, ma la pagina resta viva.
 export function createStage({
@@ -107,7 +122,7 @@ export function createStage({
     try {
       p = (p5Factory ?? ((sketch) => new p5Class(sketch, container)))((sk) => {
         sk.setup = () => {
-          loops = 0;
+          sceneGuard.begin();
           if (errorState) return;
           try {
             sk.pixelDensity(1);
@@ -122,7 +137,7 @@ export function createStage({
           }
         };
         sk.draw = () => {
-          loops = 0;
+          sceneGuard.begin();
           if (errorState || stopped) return;
           try {
             ctx.time = (now() - started) / 1000;

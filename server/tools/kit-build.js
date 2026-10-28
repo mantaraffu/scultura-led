@@ -10,6 +10,10 @@ export const KIT_IMPORT_MAP = {
     '#shared/': './lib/shared/',
     '#renderer/': './lib/renderer/',
     '#sim': './lib/sim/simulator.js',
+    '#three': './vendor/three/three.module.js',
+    '#three/controls': './vendor/three/OrbitControls.js',
+    // OrbitControls importa "three" per nome: senza questa riga non si carica.
+    three: './vendor/three/three.module.js',
   },
 };
 
@@ -22,7 +26,31 @@ const VENDORS = [
   ['codemirror/addon/edit/matchbrackets.js', 'vendor/codemirror/addon/edit/matchbrackets.js'],
   ['codemirror/mode/javascript/javascript.js', 'vendor/codemirror/mode/javascript.js'],
   ['acorn/dist/acorn.mjs', 'vendor/acorn/acorn.mjs'],
+  ['three/build/three.module.js', 'vendor/three/three.module.js'],
+  ['three/build/three.core.js', 'vendor/three/three.core.js'], // three.module.js lo importa accanto a sé
+  ['three/examples/jsm/controls/OrbitControls.js', 'vendor/three/OrbitControls.js'],
 ];
+
+// Del renderer il kit usa solo questi due moduli: il resto (collegamento al server,
+// pattern di prova, pagina dell'opera) non ha motivo di finire in un sito pubblico.
+const RENDERER_FILES = ['context.js', 'data.js'];
+
+// Copia i file chiesti e controlla che i loro import relativi esistano nel sito:
+// se domani `context.js` importasse qualcos'altro, la build lo dice subito.
+async function copyModules(fromDir, toDir, files, outDir) {
+  await mkdir(toDir, { recursive: true });
+  for (const name of files) {
+    const code = await readFile(join(fromDir, name), 'utf8');
+    for (const [, target] of code.matchAll(/(?:^|\s)(?:import|export)[^'"]*?from\s*['"](\.[^'"]+)['"]/g)) {
+      const resolved = resolve(toDir, target);
+      if (!existsSync(resolved)) {
+        throw new Error(`${name} importa ${target}, che non è nel kit: aggiungilo alla build`);
+      }
+      if (!resolved.startsWith(resolve(outDir))) throw new Error(`${name} importa fuori dal kit: ${target}`);
+    }
+    await copyFile(join(fromDir, name), join(toDir, name));
+  }
+}
 
 async function copyTree(from, to, skip = new Set()) {
   if (skip.has(resolve(from))) return;
@@ -81,8 +109,8 @@ export async function buildKit({
   await mkdir(outDir, { recursive: true });
   await copyTree(kitDir, outDir, new Set([resolve(outDir), resolve(kitDir, 'dist')]));
 
-  await copyTree(join(rootDir, 'renderer'), join(outDir, 'lib', 'renderer'));
   await copyTree(join(rootDir, 'shared'), join(outDir, 'lib', 'shared'));
+  await copyModules(join(rootDir, 'renderer'), join(outDir, 'lib', 'renderer'), RENDERER_FILES, outDir);
   await mkdir(join(outDir, 'lib', 'sim'), { recursive: true });
   await copyFile(join(rootDir, 'server', 'sources', 'simulator.js'), join(outDir, 'lib', 'sim', 'simulator.js'));
   await writeFile(join(outDir, 'lib', 'metrics.json'), `${JSON.stringify(slimMetrics(metrics), null, 2)}\n`);

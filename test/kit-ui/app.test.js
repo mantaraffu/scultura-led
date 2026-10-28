@@ -79,11 +79,32 @@ test('app: nuova scena dal modello', async () => {
   assert.match(text(root), /Nuova scena dal modello/);
 });
 
-test('app: controlla la scena pronta', async () => {
+test('app: controlla la scena pronta, e dice come inviarla', async () => {
   const { root, sim } = start();
   await settle();
   click(button(root, 'Controlla la scena'));
   await settle();
   assert.match(text(root), /Pronta da inviare/);
+  assert.match(text(root), /Salva.*file|file.*autore/i, 'spiega come inviare il file all\'autore');
   assert.deepEqual(sim.overrides(), {});
+});
+
+test('app: la scena che si rompe col dato mancante non è pronta', async () => {
+  const { root, sim, stage } = start();
+  await settle();
+  // la scena si rompe quando il dato sparisce: è il caso che il controllo deve prendere
+  const vero = sim.setOverride.bind(sim);
+  sim.setOverride = (metric, patch) => {
+    vero(metric, patch);
+    if (patch?.missing === true) stage.fail({ text: 'Il dato non c\'è (è null): controlla con if (dato) prima di usarlo.', line: 14 });
+  };
+  click(button(root, 'Controlla la scena'));
+  await settle();
+  const schermo = text(root);
+  assert.doesNotMatch(schermo, /Pronta da inviare/);
+  assert.match(schermo, /Da correggere/);
+  assert.match(schermo, /senza il dato|dato mancante/i, 'dice in quale prova si è rotta');
+  assert.match(schermo, /riga 14/);
+  assert.ok(stage.calls.filter((c) => c[0] === 'run').length >= 2, 'la scena riparte dopo la rottura');
+  assert.deepEqual(sim.overrides(), {}, 'i ritocchi della prova vengono tolti');
 });

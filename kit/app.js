@@ -8,13 +8,17 @@ import { compileScene } from './compile.js';
 import { translateError } from './errors.js';
 import { staticChecks, verdict, usedMetrics } from './check.js';
 import { createEditor } from './editor.js';
+import { createPreview } from './preview.js';
 import { ParamsPanel } from './panels/params.js';
 import { DataPanel } from './panels/data.js';
 import { TimePanel } from './panels/time.js';
 import { FlatPanel } from './panels/flat.js';
+import { View3dPanel } from './panels/view3d.js';
 import { TEMPLATE_SOURCE } from './template.js';
 
 const STORAGE_KEY = 'scultura-kit-scena';
+// Testo fisso: il canale per consegnare la scena lo dice l'autore in aula, qui niente indirizzi.
+const INVIO = 'Per inviarla: premi Salva, il file .js finisce nei tuoi scaricati. Consegnalo all\'autore come vi siete accordati in aula.';
 const TABS = [['code', 'Codice'], ['view', 'Vista'], ['data', 'Dati']];
 const sleep = (ms) => (ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve());
 
@@ -49,6 +53,8 @@ export function App({
   const [stats, setStats] = useState({ fps: 0, frames: 0, running: false });
   const [checkResult, setCheckResult] = useState(null);
   const [layout] = useState(() => layoutProp ?? resolveLayout({}));
+  const [preview, setPreview] = useState(null);
+  const [view, setView] = useState('3d');
 
   const editorHost = useRef(null);
   const stageHost = useRef(null);
@@ -58,10 +64,12 @@ export function App({
   const simRef = useRef(null);
   const probeRef = useRef(null);
   const lastStats = useRef(0);
+  const modRef = useRef(null);
   const sourceRef = useRef(source);
   sourceRef.current = source;
 
   const notify = (text, isError = false) => setNotice({ text, error: isError });
+  const space = scene?.space === 'panorama' ? 'panorama' : 'strip';
 
   useEffect(() => {
     if (!metrics) {
@@ -147,6 +155,7 @@ export function App({
         probeRef.current?.reset();
         const mod = await compile(source);
         if (off) return;
+        modRef.current = mod;
         const next = mod.default ?? mod;
         setScene(next);
         setError(null);
@@ -165,6 +174,43 @@ export function App({
   useEffect(() => {
     stageRef.current?.setParams(params);
   }, [params]);
+
+  // Una composizione sola della striscia 512×896 per fotogramma: la guardano i
+  // ritagli delle facce e la vista 3D. Cambia con lo spazio della scena.
+  useEffect(() => {
+    if (!ready || !stageHost.current) return undefined;
+    const made = createPreview({
+      layout,
+      space,
+      getSource: () => stageHost.current?.querySelector('canvas') ?? null,
+    });
+    setPreview(made);
+    return () => {
+      made.stop();
+      setPreview(null);
+    };
+  }, [ready, space, layout]);
+
+  // Si disegna solo quando la vista si vede davvero: su PC sempre, sul telefono
+  // quando è aperta la scheda Vista, mai con la pagina in secondo piano.
+  useEffect(() => {
+    if (!preview) return undefined;
+    const doc = globalThis.document;
+    const wide = globalThis.matchMedia?.('(min-width: 900px)') ?? null;
+    const apply = () => {
+      const visible = (wide?.matches ?? true) || tab === 'view';
+      if (visible && !doc?.hidden) preview.start();
+      else preview.stop();
+    };
+    apply();
+    wide?.addEventListener?.('change', apply);
+    doc?.addEventListener?.('visibilitychange', apply);
+    return () => {
+      wide?.removeEventListener?.('change', apply);
+      doc?.removeEventListener?.('visibilitychange', apply);
+      preview.stop();
+    };
+  }, [preview, tab]);
 
   useEffect(() => {
     if (!sim) return undefined;
@@ -269,6 +315,10 @@ export function App({
     setTick((n) => n + 1);
   };
 
+  const restartScene = () => {
+    if (modRef.current) stageRef.current?.run(modRef.current, { source: sourceRef.current });
+  };
+
   const runCheck = async () => {
     if (!scene || !sim || !stageRef.current) {
       notify('Prima aspetta che la scena sia caricata.', true);
@@ -285,22 +335,36 @@ export function App({
     }
     const used = new Set([...usedMetrics(scene), ...(probeRef.current?.snapshot().reads ?? []).map((r) => r.metric)]);
     const previous = { speed, paused, overrides: sim.overrides() };
+    const runtime = [];
+    // Se la scena si è rotta la fermiamo lì, annotiamo in quale prova, e la facciamo
+    // ripartire: così anche le prove dopo dicono qualcosa.
+    const grab = (quando) => {
+      const broken = stageRef.current?.error();
+      if (!broken) return;
+      runtime.push({ quando, text: broken.text, line: broken.line ?? null });
+      restartScene();
+    };
     let fps = 0;
     try {
       sim.clock.setSpeed(60);
       sim.clock.resume();
+      if (stageRef.current.error()) restartScene();
       const before = stageRef.current.stats().frames;
       const t0 = Date.now();
       await sleep(checkMs);
       const seconds = Math.max(0.001, (Date.now() - t0) / 1000);
       const after = stageRef.current.stats();
       fps = checkMs > 0 ? (after.frames - before) / seconds : (after.fps || 60);
+      grab('mentre girava');
       for (const metric of used) {
         if (!metrics[metric]) continue;
+        const nome = metrics[metric]?.label ?? metric;
         sim.setOverride(metric, { missing: true });
         await sleep(checkStepMs);
+        grab(`senza il dato ${nome}`);
         sim.setOverride(metric, { missing: false, stale: true });
         await sleep(checkStepMs);
+        grab(`col dato ${nome} vecchio`);
         sim.clearOverride(metric);
       }
     } finally {
@@ -312,15 +376,16 @@ export function App({
       setSpeed(previous.speed);
       setPaused(previous.paused);
       setTick((n) => n + 1);
+      if (stageRef.current?.error()) restartScene();
+      setError(null);
     }
-    const result = verdict({ errors, fps, warnings });
+    const result = verdict({ errors, fps, warnings, runtime });
     setCheckResult(result);
     notify(result.text, !result.ready);
   };
 
   const snapshot = probeRef.current?.snapshot() ?? emptySnapshot;
   const overrides = sim?.overrides?.() ?? {};
-  const space = scene?.space === 'panorama' ? 'panorama' : 'strip';
 
   return html`<div class="kit">
     <header class="kit-head">
@@ -348,6 +413,7 @@ export function App({
     ${checkResult ? html`<div class=${`alert ${checkResult.ready ? 'ok' : 'warn'}`} role="status">
       <div><strong>${checkResult.text}</strong>
         ${checkResult.problems.length ? html`<ul class="problems">${checkResult.problems.map((p, i) => html`<li key=${i}>${p.text}${p.line ? ` (riga ${p.line})` : ''}</li>`)}</ul>` : null}
+        <p class="muted small">${INVIO}</p>
       </div>
     </div>` : null}
 
@@ -357,14 +423,23 @@ export function App({
 
     <main class="kit-main">
       <section class="kit-code" hidden=${tab !== 'code'}>
-        <div class="row between"><h2>Codice</h2><span class="muted small">${stats.fps ? `${stats.fps} fps` : ''}</span></div>
+        <div class="row between"><h2>Codice</h2><span class="muted small">${stats.fps ? `${Math.round(stats.fps)} fps` : ''}</span></div>
         <div class="editor-host" ref=${editorHost}></div>
         <p class="muted small">Scrivi una scena p5: <code>draw(p, ctx, data)</code>. Osserva un valore con <code>osserva('nome', valore)</code>.</p>
       </section>
 
       <section class="kit-view" hidden=${tab !== 'view'}>
-        <div class="row between"><h2>Vista</h2><span class="muted small">${space === 'panorama' ? 'panorama' : 'una faccia'} · ×${speed}${paused ? ' · in pausa' : ''}</span></div>
-        <${FlatPanel} space=${space} layout=${layout} containerRef=${stageHost} />
+        <div class="row between"><h2>Vista</h2><span class="muted small">${space === 'panorama' ? 'tutto il giro' : 'quattro facce'} · ×${speed}${paused ? ' · in pausa' : ''}</span></div>
+        <div class="segmented view-switch" role="group" aria-label="Come guardare la scena">
+          ${[['3d', 'Sulla scultura'], ['flat', 'Tela piatta']].map(([id, label]) => html`<button key=${id}
+            aria-pressed=${view === id ? 'true' : 'false'} onClick=${() => setView(id)}>${label}</button>`)}
+        </div>
+        <div class=${`view-slot${view === '3d' ? '' : ' off'}`}>
+          <${View3dPanel} preview=${preview} layout=${layout} active=${view === '3d' && tab === 'view'} />
+        </div>
+        <div class=${`view-slot${view === 'flat' ? '' : ' off'}`}>
+          <${FlatPanel} space=${space} layout=${layout} containerRef=${stageHost} preview=${preview} />
+        </div>
         <div class="card"><${TimePanel} now=${clockNow} speed=${speed} paused=${paused}
           onSpeed=${setSpeed} onPause=${setPaused} /></div>
         <div class="card"><h2>Parametri</h2>

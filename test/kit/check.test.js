@@ -2,6 +2,24 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { staticChecks, verdict, usedMetrics } from '../../kit/check.js';
 
+test('verdetto: una rottura durante la prova vale come errore', () => {
+  const rotta = verdict({
+    errors: [],
+    warnings: [],
+    fps: 60,
+    runtime: [{ quando: 'senza il dato PM10', text: 'Il dato non c\'è (è null).', line: 14 }],
+  });
+  assert.equal(rotta.ready, false);
+  assert.match(rotta.text, /Da correggere/);
+  const problema = rotta.problems.find((p) => /senza il dato PM10/.test(p.text));
+  assert.ok(problema, 'il problema dice in quale prova si è rotta');
+  assert.equal(problema.line, 14);
+  assert.match(problema.text, /Il dato non c'è/);
+
+  const sana = verdict({ errors: [], warnings: [], fps: 60, runtime: [] });
+  assert.equal(sana.ready, true);
+});
+
 const metrics = {
   pm10: { label: 'PM10', unit: 'µg/m³', min: 0, max: 100 },
   pm2_5: { label: 'PM2.5', unit: 'µg/m³', min: 0, max: 75 },

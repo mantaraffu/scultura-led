@@ -58,13 +58,17 @@ export function fakeSim(metrics = METRICS) {
 
 export function fakeStage() {
   const calls = [];
+  let broken = null;
+  let frames = 10;
   return {
     calls,
-    run(mod, opts) { calls.push(['run', mod, opts]); return true; },
+    run(mod, opts) { calls.push(['run', mod, opts]); broken = null; return true; },
     stop() { calls.push(['stop']); },
     setParams(params) { calls.push(['setParams', params]); },
-    stats() { return { fps: 60, frames: 10, running: true, since: 0 }; },
-    error: () => null,
+    stats() { frames += 10; return { fps: 60, frames, running: !broken, since: 0 }; },
+    error: () => broken,
+    // la scena si rompe: come quando draw() lancia sul dato mancante
+    fail(err) { broken = err; },
   };
 }
 

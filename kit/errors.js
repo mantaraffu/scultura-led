@@ -37,17 +37,21 @@ export function distance(a, b) {
   return d[t.length];
 }
 
-export function suggest(name, names) {
+// Sotto i tre caratteri non si suggerisce niente: "x" somiglia a mezzo mondo
+// ("forse volevi p?") e il consiglio sarebbe solo rumore.
+export function suggest(name, names, { minLength = 3 } = {}) {
+  const word = String(name ?? '');
+  if (word.length < minLength) return null;
   let best = null;
   let bestDistance = Infinity;
   for (const candidate of names ?? []) {
-    const d = distance(name, candidate);
+    const d = distance(word, candidate);
     if (d < bestDistance) {
       best = candidate;
       bestDistance = d;
     }
   }
-  return bestDistance <= 2 ? best : null;
+  return bestDistance <= 2 && bestDistance < word.length ? best : null;
 }
 
 const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -63,8 +67,8 @@ export function translateError(err, { p5Names = P5_NAMES, metrics = [] } = {}) {
     ...(Array.isArray(metrics) ? metrics : Object.keys(metrics ?? {}))];
   const reply = (text, suggestion = null) => ({ text, line, column, suggestion, raw });
 
-  if (/ciclo infinito|__guard|too many iterations|loop guard/i.test(raw)) {
-    return reply('Un ciclo non finisce mai: controlla la condizione di for/while.');
+  if (/gira da troppo tempo|ciclo infinito|__guard|too many iterations|loop guard/i.test(raw)) {
+    return reply('Un ciclo gira da più di 2 secondi e la scena si è fermata: controlla la condizione del for/while, oppure fai meno giri.');
   }
   const notDefined = raw.match(/(?:^|\s)([A-Za-z_$][\w$]*) is not defined/)
     ?? raw.match(/Can't find variable:\s*([A-Za-z_$][\w$]*)/);

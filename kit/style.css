@@ -63,15 +63,28 @@ h3 { font-size: 0.9rem; margin: 14px 0 6px; color: var(--muted); }
 .CodeMirror-selected { background: #263246; }
 .CodeMirror-matchingbracket { color: var(--accent) !important; }
 
-.flat { position: relative; }
-.stage-wrap { position: relative; display: flex; justify-content: center; align-items: flex-start; background: #000; border-radius: 12px; overflow: hidden; min-height: 240px; }
-.stage-wrap canvas { display: block; max-width: 100%; max-height: 72vh; width: auto; height: auto; }
+.flat { position: static; }
+/* La scatola ha le proporzioni dello spazio della scena; tela e riquadri la riempiono. */
+.stage-box { position: relative; margin: 0 auto; background: #000; border-radius: 12px; overflow: hidden; }
+.stage-wrap { position: absolute; inset: 0; }
+/* p5 scrive le misure nello stile della tela: qui servono quelle della scatola. */
+.stage-wrap canvas { display: block; width: 100% !important; height: 100% !important; }
 .flat-overlay { position: absolute; inset: 0; pointer-events: none; }
 .flat-overlay .face { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #ffffff33; border-right: 1px dashed #ffffff33; }
 .flat-overlay .face span { position: absolute; top: 4px; left: 6px; font-size: 0.7rem; color: #ffffff99; background: #0009; padding: 1px 4px; border-radius: 4px; }
 .crops { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
-.crop { background: #111317; border: 1px solid var(--line); border-radius: 8px; padding: 8px; min-height: 72px; display: flex; flex-direction: column; justify-content: center; text-align: center; font-size: 0.8rem; }
-.crop small { color: var(--muted); }
+.crop { margin: 0; background: #000; border: 1px solid var(--line); border-radius: 8px; padding: 6px; text-align: center; font-size: 0.8rem; }
+.crop canvas { display: block; margin: 0 auto; height: min(38vh, 300px); width: auto; aspect-ratio: 128 / 896; background: #000; border-radius: 4px; }
+.crop figcaption { margin-top: 4px; color: var(--text); }
+.crop small { display: block; color: var(--muted); font-size: 0.7rem; }
+
+.view-switch { margin-bottom: 10px; }
+.view-slot.off { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); opacity: 0; pointer-events: none; }
+.kit-view { position: relative; }
+.view3d-host { height: min(60vh, 560px); background: #000; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; touch-action: none; }
+.view3d-host canvas { display: block; }
+.view3d .segmented { margin-top: 8px; }
+.view3d p { margin: 8px 0 0; }
 
 .data-panel { min-width: 0; }
 .used { margin-bottom: 10px; }

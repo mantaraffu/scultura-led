@@ -1,7 +1,7 @@
 import * as acorn from '#acorn';
 
 const PROLOGUE = 'const __guard=globalThis.__kitGuard;';
-const GUARD = 'if(__guard())break;';
+const GUARD = '__guard();'; // se il tempo è scaduto lancia e la scena si ferma
 
 // Riga e colonna di un errore che viene dal modulo caricato da blob: o data:.
 export function lineFromStack(stack) {

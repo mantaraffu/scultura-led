@@ -44,10 +44,31 @@ function shown(value) {
 }
 
 // Registra che cosa la scena legge e che cosa osserva, con la riga del codice.
-export function createProbe({ metrics = {}, now = Date.now, max = 200 } = {}) {
+// `new Error().stack` costa: lo si legge al massimo `lineBudget` volte ogni
+// `budgetWindowMs`, poi si riusa la riga già imparata per quello stesso nome.
+export function createProbe({
+  metrics = {}, now = Date.now, max = 200,
+  lineBudget = 24, budgetWindowMs = 150, caller = callerInfo,
+} = {}) {
   let reads = [];
   let observations = [];
   let version = 0;
+  let spent = 0;
+  let windowAt = -Infinity;
+  const known = new Map();
+
+  function where(key) {
+    const t = now();
+    if (t - windowAt >= budgetWindowMs) {
+      windowAt = t;
+      spent = 0;
+    }
+    if (spent >= lineBudget && known.has(key)) return known.get(key);
+    spent++;
+    const at = caller();
+    if (at.line != null) known.set(key, at);
+    return at;
+  }
 
   const push = (list, item) => {
     list.push(item);
@@ -58,7 +79,7 @@ export function createProbe({ metrics = {}, now = Date.now, max = 200 } = {}) {
     return {
       get(metric, sensor) {
         const agg = data.get(metric, sensor);
-        const at = callerInfo();
+        const at = where(`dato:${metric}`);
         push(reads, {
           metric,
           sensor: sensor ?? null,
@@ -78,7 +99,7 @@ export function createProbe({ metrics = {}, now = Date.now, max = 200 } = {}) {
   }
 
   function osservA(name, value) {
-    const at = callerInfo();
+    const at = where(`osserva:${name}`);
     push(observations, {
       name: String(name),
       value: shown(value),
@@ -128,6 +149,10 @@ export function createProbe({ metrics = {}, now = Date.now, max = 200 } = {}) {
     reset() {
       reads = [];
       observations = [];
+      // il codice è cambiato: le righe imparate non valgono più
+      known.clear();
+      spent = 0;
+      windowAt = -Infinity;
       version++;
     },
   };

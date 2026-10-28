@@ -81,6 +81,34 @@ test('probe: snapshot è una copia e reset azzera', async () => {
   assert.ok(probe.version > v);
 });
 
+test('probe: la riga si legge poche volte al secondo, non a ogni chiamata', () => {
+  // Leggere la pila a ogni data.get()/osserva() costa: una scena che osserva dentro
+  // un ciclo risulterebbe lenta nel kit pur girando bene sull'opera.
+  let letture = 0;
+  let orologio = 0;
+  const probe = createProbe({
+    metrics,
+    now: () => orologio,
+    lineBudget: 10,
+    budgetWindowMs: 100,
+    caller: () => { letture++; return { line: 7, column: 2, fn: 'draw' }; },
+  });
+  const data = probe.wrapData(fake);
+  for (let i = 0; i < 500; i++) {
+    probe.osservA('altezza', i);
+    data.get('pm10');
+  }
+  assert.ok(letture <= 12, `pile lette ${letture} volte su 1000 chiamate`);
+  const snap = probe.snapshot();
+  assert.equal(snap.observations.at(-1).line, 7, 'la riga resta quella imparata');
+  assert.equal(snap.reads.at(-1).line, 7);
+
+  // Passata la finestra, si torna a guardare: se la scena cambia, la riga si aggiorna.
+  orologio = 1000;
+  probe.osservA('altezza', 1);
+  assert.ok(letture > 10);
+});
+
 test('probe: il registro resta limitato e list passa oltre', () => {
   const probe = createProbe({ metrics, now: () => 1, max: 3 });
   const data = probe.wrapData(fake);

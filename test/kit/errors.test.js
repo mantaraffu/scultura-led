@@ -21,7 +21,7 @@ test('errori: dato nullo, parentesi mancante, const cambiata, ciclo infinito', (
   assert.match(translateError(err("Cannot read properties of null (reading 'norm')")).text, /Il dato non c'è/);
   assert.match(translateError(err('Unexpected end of input')).text, /parentesi/);
   assert.match(translateError(err('Assignment to constant variable.')).text, /usa let/);
-  assert.match(translateError(err('ciclo infinito')).text, /non finisce mai/);
+  assert.match(translateError(err('ciclo infinito')).text, /più di 2 second/);
 });
 
 test('errori: import ed eval spiegati in italiano', () => {
@@ -47,4 +47,23 @@ test('errori: messaggio sconosciuto non resta vuoto', () => {
 test('errori: suggest non suggerisce nomi lontani', () => {
   assert.equal(suggest('fill', ['fill', 'rect']), 'fill');
   assert.equal(suggest('zzzzzzzz', ['fill', 'rect']), null);
+});
+
+test('errori: niente suggerimenti sui nomi corti (x, i, d)', () => {
+  // Le variabili di un ciclo sono corte: "forse volevi p?" confonde e basta.
+  assert.equal(suggest('x', ['p', 'fill']), null);
+  assert.equal(suggest('i', ['if', 'fill']), null);
+  for (const nome of ['x', 'i', 'd']) {
+    const r = translateError(err(`${nome} is not defined`, 4));
+    assert.match(r.text, new RegExp(`^${nome} non esiste`));
+    assert.doesNotMatch(r.text, /Forse volevi/);
+    assert.equal(r.suggestion, null);
+  }
+});
+
+test('errori: ciclo che dura troppo, non "infinito"', () => {
+  const r = translateError(err('un ciclo gira da troppo tempo', 8));
+  assert.match(r.text, /più di 2 second/);
+  assert.match(r.text, /for|while/);
+  assert.equal(r.line, 8);
 });

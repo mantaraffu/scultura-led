@@ -1,7 +1,7 @@
 import './dom.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mount, html, settle, click, setValue, setChecked, button, buttonLike, text } from './dom.js';
+import { mount, unmount, html, settle, click, setValue, setChecked, button, buttonLike, text } from './dom.js';
 import { ParamsPanel } from '../../kit/panels/params.js';
 import { DataPanel } from '../../kit/panels/data.js';
 import { TimePanel } from '../../kit/panels/time.js';
@@ -95,6 +95,24 @@ test('tela piatta: quattro facce e panorama con i ritagli', () => {
   assert.equal(wide.querySelectorAll('.face').length, 4);
   assert.equal(wide.querySelectorAll('.crop').length, 4);
   assert.match(text(wide), /come la vede l'opera/);
+});
+
+test('tela piatta: i ritagli sono tele vere, disegnate dall\'anteprima', async () => {
+  let visto = null;
+  let disdetta = 0;
+  const preview = {
+    subscribe(fn) { visto = fn; return () => { disdetta++; }; },
+  };
+  const wide = mount(html`<${FlatPanel} space="panorama" layout=${resolveLayout({})} preview=${preview} />`);
+  await settle();
+  const tele = [...wide.querySelectorAll('.crop canvas')];
+  assert.equal(tele.length, 4, 'quattro tele, non quattro scatole vuote');
+  assert.deepEqual(tele.map((c) => `${c.width}x${c.height}`), Array(4).fill('128x896'));
+  assert.equal(typeof visto, 'function', 'la tela piatta si iscrive all\'anteprima');
+  visto({ width: 512, height: 896 }); // non deve lanciare: in jsdom il contesto 2d non c'è
+  unmount();
+  await settle();
+  assert.equal(disdetta, 1, 'uscendo si disiscrive');
 });
 
 test('editor: textarea di riserva, set, insert e notifica', async () => {

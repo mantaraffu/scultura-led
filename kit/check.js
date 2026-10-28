@@ -109,20 +109,29 @@ export function staticChecks({ scene, source = '', metrics = {}, p5Names = [] } 
   return out;
 }
 
-export function verdict({ errors = [], fps = null, warnings = [] } = {}) {
+// `runtime`: le rotture viste mentre la scena girava davvero, ognuna con la prova
+// che l'ha fatta scoppiare ("senza il dato PM10"). Senza queste, una scena che si
+// rompe appena un sensore sparisce risulterebbe "pronta da inviare".
+export function verdict({ errors = [], fps = null, warnings = [], runtime = [] } = {}) {
   const errs = [...errors];
   const warns = [...warnings];
-  const problems = [...errs, ...warns];
+  const breaks = runtime.map((r) => ({
+    level: 'error',
+    text: `La scena si è fermata ${r.quando}: ${r.text}`,
+    line: r.line ?? null,
+  }));
+  const problems = [...errs, ...breaks, ...warns];
   const fpsValue = Number(fps);
   const slow = Number.isFinite(fpsValue) && fpsValue < 30;
   if (slow) {
     problems.push({ level: 'error', text: `La scena va troppo piano: ${Math.round(fpsValue)} fps (servono almeno 30).`, line: null });
   }
-  const ready = errs.length === 0 && !slow && warns.length === 0;
+  const ready = errs.length === 0 && breaks.length === 0 && !slow && warns.length === 0;
   let text = 'Pronta da inviare.';
   if (!ready) {
     const parts = [];
-    if (errs.length) parts.push(`${errs.length} ${errs.length === 1 ? 'errore' : 'errori'}`);
+    const totErrors = errs.length + breaks.length;
+    if (totErrors) parts.push(`${totErrors} ${totErrors === 1 ? 'errore' : 'errori'}`);
     if (slow) parts.push(`velocità ${Math.round(fpsValue)} fps`);
     if (warns.length) parts.push(`${warns.length} ${warns.length === 1 ? 'avviso' : 'avvisi'}`);
     text = `Da correggere: ${parts.join(', ')}.`;
