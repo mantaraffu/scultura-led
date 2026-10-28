@@ -259,7 +259,14 @@ Indice: cos'è una scena; i due spazi `strip` e `panorama` (con disegni); i dati
 
 Lista di prove sulla scultura con esito da spuntare: ordine delle colonne (pattern `columns`) confrontato con la numerazione 01–04 delle tavole Artifact, pannello piccolo in cima o in fondo (pattern `grid`: le tavole si contraddicono, vedi §6.1) e altezza, inclinazione reale delle facce e distanza dal centro (per correggere la vista 3D del kit), uniformità tra pannelli da 4000 e 3000 nit, luminosità e blackout dal VX400, ingresso HDMI, riaccensione dopo blackout, riavvio a freddo togliendo la corrente, fluidità di ogni scena sul Mac mini (fps nel pannello), dati WiData sensati rispetto a `min`/`max` di `metrics.json`.
 
-### 6.5 Pubblicazione (`npm run kit:publish`)
+### 6.5 Pubblicazione (`npm run kit:publish`) — **fatta** (28 ottobre 2026)
+
+> Sito pubblico: **https://mantaraffu.github.io/scultura-led-kit/**
+> (repository `mantaraffu/scultura-led-kit`, GitHub Pages dal ramo `main`, cartella radice).
+> Il clone locale sta accanto al progetto: `../scultura-led-kit`.
+> `--conferma` salta la domanda, e si usa **solo** quando l'autore ha già detto sì.
+> Lo script scrive anche `.nojekyll`: senza, Pages passa il sito a Jekyll.
+> `config/kit.json` → `scenes` è **vuoto**: nessuna scena dell'opera è pubblicata.
 
 - `config/kit.json`: `{ "publishClone": "../scultura-led-kit", "scenes": ["gravita.js", …] }`.
 - Lo script: controlla che il clone esista e sia pulito, lancia la build, copia `kit/dist/` nel clone (cancellando i file vecchi tranne `.git`, `CNAME`, `README.md`), mostra `git status` del clone, **chiede conferma** ("Pubblico? s/N"), poi commit e push. Mai push senza conferma, mai `--force`.
