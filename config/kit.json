@@ -1,4 +1,11 @@
 {
   "publishClone": "../scultura-led-kit",
-  "scenes": []
+  "scenes": [
+    "gravita.js",
+    "sedimenti.js",
+    "didascalia.js",
+    "correnti.js",
+    "barre.js",
+    "orbita.js"
+  ]
 }

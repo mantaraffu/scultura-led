@@ -266,7 +266,15 @@ Lista di prove sulla scultura con esito da spuntare: ordine delle colonne (patte
 > Il clone locale sta accanto al progetto: `../scultura-led-kit`.
 > `--conferma` salta la domanda, e si usa **solo** quando l'autore ha già detto sì.
 > Lo script scrive anche `.nojekyll`: senza, Pages passa il sito a Jekyll.
-> `config/kit.json` → `scenes` è **vuoto**: nessuna scena dell'opera è pubblicata.
+> `config/kit.json` → `scenes`: le sei scene dell'opera (Gravità, Sedimenti, Cosa
+> sentiamo, Correnti, Barre dei sensori, Orbita). La build ne copia il codice in
+> `scene/` e ne scrive l'elenco in `scene/elenco.json` **caricando le scene**, non con
+> un regex (`metrics` può essere calcolato). Nel kit il pulsante "Scene dell'opera" le
+> apre nell'editor.
+> Licenza del repository pubblico: **MIT** (`LICENSE`, conservato dal publish). Le
+> librerie incluse restano dei loro autori: la build scrive `vendor/LICENZE.md` con
+> versione e licenza prese da `node_modules`. **p5.js è LGPL-2.1**, inclusa senza
+> modifiche: non si può coprire con la licenza del kit.
 
 - `config/kit.json`: `{ "publishClone": "../scultura-led-kit", "scenes": ["gravita.js", …] }`.
 - Lo script: controlla che il clone esista e sia pulito, lancia la build, copia `kit/dist/` nel clone (cancellando i file vecchi tranne `.git`, `CNAME`, `README.md`), mostra `git status` del clone, **chiede conferma** ("Pubblico? s/N"), poi commit e push. Mai push senza conferma, mai `--force`.

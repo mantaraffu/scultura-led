@@ -17,6 +17,16 @@ export const KIT_IMPORT_MAP = {
   },
 };
 
+// Le librerie che finiscono nel sito, con la loro licenza: p5 è LGPL, non si può
+// coprire con la licenza del kit. L'elenco si pubblica insieme al sito.
+const VENDOR_LICENSES = [
+  ['p5', 'LGPL-2.1', 'https://p5js.org', 'inclusa senza modifiche come vendor/p5/p5.min.js'],
+  ['three', 'MIT', 'https://threejs.org', 'vendor/three/'],
+  ['codemirror', 'MIT', 'https://codemirror.net/5/', 'vendor/codemirror/'],
+  ['acorn', 'MIT', 'https://github.com/acornjs/acorn', 'vendor/acorn/'],
+  ['htm', 'Apache-2.0', 'https://github.com/developit/htm', 'vendor/htm/, con preact (MIT) già dentro'],
+];
+
 const VENDORS = [
   ['p5/lib/p5.min.js', 'vendor/p5/p5.min.js'],
   ['htm/preact/standalone.module.js', 'vendor/htm/standalone.module.js'],
@@ -77,6 +87,30 @@ function slimMetrics(metrics) {
   return out;
 }
 
+// Elenco delle librerie incluse, con versione presa da node_modules: se una libreria
+// cambia versione o licenza, il file pubblicato lo dice senza che nessuno se lo ricordi.
+async function vendorLicenses(rootDir) {
+  const righe = [];
+  for (const [name, licenza, sito, dove] of VENDOR_LICENSES) {
+    const pkg = await readJson(join(rootDir, 'node_modules', name, 'package.json'), {});
+    const dichiarata = typeof pkg.license === 'string' ? pkg.license : licenza;
+    righe.push(`| ${name} | ${pkg.version ?? '?'} | ${dichiarata} | ${sito} | ${dove} |`);
+  }
+  return [
+    '# Librerie incluse nel kit',
+    '',
+    'Il sito non chiama nessun server esterno: queste librerie sono copiate qui dentro,',
+    'senza modifiche, e restano dei loro autori con le loro licenze.',
+    '',
+    '| Libreria | Versione | Licenza | Sito | Dove |',
+    '|---|---|---|---|---|',
+    ...righe,
+    '',
+    'Il codice del kit (tutto il resto) sta nel file LICENSE alla radice.',
+    '',
+  ].join('\n');
+}
+
 async function readJson(file, fallback) {
   if (!existsSync(file)) return fallback;
   return JSON.parse(await readFile(file, 'utf8'));
@@ -120,10 +154,27 @@ export async function buildKit({
     await mkdir(resolve(target, '..'), { recursive: true });
     await copyFile(join(rootDir, 'node_modules', from), target);
   }
+  await writeFile(join(outDir, 'vendor', 'LICENZE.md'), await vendorLicenses(rootDir));
 
   if (scenes.length > 0) {
     await mkdir(join(outDir, 'scene'), { recursive: true });
-    for (const file of scenes) await copyFile(join(scenesDir, file), join(outDir, 'scene', file));
+    const elenco = [];
+    for (const file of scenes) {
+      await copyFile(join(scenesDir, file), join(outDir, 'scene', file));
+      // Nome e spazio si leggono caricando la scena, non col regex: `metrics` può essere
+      // calcolato (vedi didascalia.js). Nel kit `osserva()` c'è, qui no: va messo.
+      globalThis.osserva ??= () => {};
+      const mod = await import(pathToFileURL(join(scenesDir, file)).href);
+      const scene = mod.default ?? {};
+      elenco.push({
+        file,
+        name: typeof scene.name === 'string' ? scene.name : file,
+        author: typeof scene.author === 'string' ? scene.author : '',
+        space: scene.space === 'panorama' ? 'panorama' : 'strip',
+        metrics: Array.isArray(scene.metrics) ? scene.metrics.filter((m) => typeof m === 'string') : [],
+      });
+    }
+    await writeFile(join(outDir, 'scene', 'elenco.json'), `${JSON.stringify(elenco, null, 2)}\n`);
   }
 
   const indexPath = join(outDir, 'index.html');

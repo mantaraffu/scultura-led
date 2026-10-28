@@ -19,7 +19,7 @@ function setup() {
     pm10: { label: 'PM10', unit: 'ug/m3', min: 0, max: 100, source: 'widata.json' },
   }));
   writeFileSync(join(configDir, 'kit.json'), JSON.stringify({ scenes: ['prova.js'] }));
-  writeFileSync(join(scenesDir, 'prova.js'), 'export default { name: "Prova", draw() {} };\n');
+  writeFileSync(join(scenesDir, 'prova.js'), 'export default { name: "Prova", author: "autore", space: "panorama", metrics: ["pm10"], draw() {} };\n');
   return { root, configDir, scenesDir, outDir: join(root, 'dist') };
 }
 
@@ -60,6 +60,12 @@ test('la build copia il kit, i moduli dell\'opera e solo le metriche pubbliche',
     assert.equal(readFileSync(join(dirs.outDir, 'lib', 'renderer', 'data.js'), 'utf8'), readFileSync(join(rootDir, 'renderer', 'data.js'), 'utf8'));
     assert.equal(readFileSync(join(dirs.outDir, 'lib', 'sim', 'simulator.js'), 'utf8'), readFileSync(join(rootDir, 'server', 'sources', 'simulator.js'), 'utf8'));
 
+    // le librerie incluse devono dichiarare la loro licenza: p5 è LGPL, non MIT
+    const licenze = readFileSync(join(dirs.outDir, 'vendor', 'LICENZE.md'), 'utf8');
+    assert.match(licenze, /\| p5 \| 1\.11\.13 \| LGPL-2\.1 \|/);
+    assert.match(licenze, /\| three \| 0\.186\.1 \| MIT \|/);
+    for (const lib of ['codemirror', 'acorn', 'htm']) assert.match(licenze, new RegExp(`\\| ${lib} \\|`));
+
     const metrics = JSON.parse(readFileSync(join(dirs.outDir, 'lib', 'metrics.json'), 'utf8'));
     assert.deepEqual(metrics.temperature, { label: 'Temperatura', unit: 'C', min: -5, max: 40 });
     assert.deepEqual(Object.keys(metrics.pm10), ['label', 'unit', 'min', 'max']);
@@ -83,6 +89,36 @@ test('la build copia il kit, i moduli dell\'opera e solo le metriche pubbliche',
     for (const bad of ['widata.json', 'admin.json', 'sources.json', 'store.db', 'sessions.json']) {
       assert.ok(!names.includes(bad), bad);
     }
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});
+
+test('la build scrive l\'elenco delle scene pubblicate, leggendolo dalle scene stesse', async () => {
+  const dirs = setup();
+  try {
+    await buildKit({ rootDir, ...dirs });
+    const elenco = JSON.parse(readFileSync(join(dirs.outDir, 'scene', 'elenco.json'), 'utf8'));
+    assert.deepEqual(elenco, [{
+      file: 'prova.js', name: 'Prova', author: 'autore', space: 'panorama', metrics: ['pm10'],
+    }]);
+    // il codice della scena resta quello vero, parola per parola
+    assert.equal(
+      readFileSync(join(dirs.outDir, 'scene', 'prova.js'), 'utf8'),
+      readFileSync(join(dirs.scenesDir, 'prova.js'), 'utf8'),
+    );
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});
+
+test('senza scene pubblicate non c\'è la cartella scene/', async () => {
+  const dirs = setup();
+  try {
+    writeFileSync(join(dirs.configDir, 'kit.json'), JSON.stringify({ scenes: [] }));
+    await buildKit({ rootDir, ...dirs });
+    const built = walk(dirs.outDir).map((p) => relative(dirs.outDir, p).replaceAll('\\', '/'));
+    assert.ok(!built.some((f) => f.startsWith('scene/')), 'niente cartella scene/');
   } finally {
     rmSync(dirs.root, { recursive: true, force: true });
   }

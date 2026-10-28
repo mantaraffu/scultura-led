@@ -1,7 +1,7 @@
 import './dom.js';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mount, unmount, html, settle, click, setValue, button, text } from './dom.js';
+import { mount, unmount, html, settle, click, setValue, button, buttonLike, text } from './dom.js';
 import { App } from '../../kit/app.js';
 import { METRICS, SCENE_SOURCE, fakeSim, fakeStage, fakeStorage } from './fixtures.js';
 
@@ -15,6 +15,7 @@ function start(overrides = {}) {
   const stageFactory = () => stage;
   const root = mount(html`<${App} metrics=${METRICS} initialSource=${overrides.source ?? SCENE_SOURCE}
     simFactory=${simFactory} stageFactory=${stageFactory} storage=${storage}
+    scenes=${overrides.scenes ?? []} fetchScene=${overrides.fetchScene}
     delayMs=${0} tickMs=${100000} autoSaveMs=${100000} checkMs=${0} checkStepMs=${0} />`);
   return { root, stage, sim, storage };
 }
@@ -67,6 +68,39 @@ test('app: ripristino del lavoro salvato', async () => {
   await settle();
   assert.equal(root.querySelector('textarea').value, saved);
   assert.doesNotMatch(text(root), /lavoro salvato/);
+});
+
+test('app: le scene dell\'opera si aprono dall\'elenco', async () => {
+  const codice = "export default {\n  name: 'Gravità',\n  space: 'strip',\n  metrics: ['people'],\n  draw(p, ctx, data) { p.background(0); },\n};\n";
+  const chiesti = [];
+  const scenes = [
+    { file: 'gravita.js', name: 'Gravità', author: 'scultura-led', space: 'strip', metrics: ['people', 'pm10'] },
+    { file: 'correnti.js', name: 'Correnti', author: 'scultura-led', space: 'panorama', metrics: ['wind_dir'] },
+  ];
+  const { root } = start({
+    scenes,
+    fetchScene: async (file) => { chiesti.push(file); return codice; },
+  });
+  await settle();
+
+  click(button(root, 'Scene dell\'opera'));
+  await settle();
+  const schermo = text(root);
+  assert.match(schermo, /Gravità/);
+  assert.match(schermo, /Correnti/);
+  assert.match(schermo, /tutto il giro|panorama/i, 'dice anche com\'è fatta');
+
+  click(buttonLike(root, 'Gravità'));
+  await settle();
+  assert.deepEqual(chiesti, ['gravita.js']);
+  assert.equal(root.querySelector('textarea').value, codice);
+  assert.doesNotMatch(text(root), /Correnti/, 'scelta una, l\'elenco si chiude');
+});
+
+test('app: senza scene pubblicate il pulsante non c\'è', async () => {
+  const { root } = start({ scenes: [] });
+  await settle();
+  assert.equal(button(root, 'Scene dell\'opera'), null);
 });
 
 test('app: nuova scena dal modello', async () => {
