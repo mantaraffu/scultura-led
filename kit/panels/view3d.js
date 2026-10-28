@@ -1,7 +1,7 @@
 import { html, useEffect, useRef, useState } from '#preact';
 import { COLUMNS, HEIGHT, panels } from '#shared/layout.js';
 
-// Misure ricavate dalle tavole, da verificare in sito.
+// Misure della scultura, da verificare in sito.
 // Millimetri nella documentazione, metri nella scena 3D (1 unità = 1 m).
 export const BASE_D_MM = 3000; // basamento cilindrico
 export const BASE_H_MM = 750;
@@ -89,7 +89,7 @@ export function quickViews(layout) {
   return [
     { id: 'between', label: 'Tra due bracci', position: eye(between, 2.4), target: { x: 0, y: 2.2, z: 0 }, up: inPiedi },
     { id: 'diagonal', label: 'Lungo una diagonale', position: eye(angles[0], 2.4), target: { x: 0, y: 2.2, z: 0 }, up: inPiedi },
-    // Dall'alto l'alto dello schermo è il nord della pianta: le colonne si vedono a X, come nelle tavole.
+    // Dall'alto l'alto dello schermo è il nord della pianta: le colonne si vedono a X, come in pianta.
     { id: 'top', label: 'Dall\'alto', position: { x: 0, y: 10, z: 0 }, target: { x: 0, y: 1, z: 0 }, up: { x: 0, y: 0, z: -1 } },
   ];
 }
