@@ -118,3 +118,37 @@ test('widata.json malformato: password e percorso non compaiono in lastError né
     rmSync(dirs.root, { recursive: true, force: true });
   }
 });
+
+test('/kit/ risponde solo quando createApp riceve kitDir', async () => {
+  const dirs = setup([{ type: 'simulator', enabled: true, intervalSeconds: 60, staleAfterMinutes: 5, sensors: ['A'] }]);
+  const kitDir = join(dirs.root, 'kit');
+  mkdirSync(kitDir);
+  writeFileSync(join(kitDir, 'index.html'), '<!doctype html><title>Kit</title>');
+  const withKit = createApp({ ...dirs, kitDir, port: 0, log: quiet });
+  try {
+    const { port } = await withKit.start();
+    const res = await fetch(`http://127.0.0.1:${port}/kit/`);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Kit/);
+  } finally {
+    await withKit.stop();
+  }
+  const withoutKit = createApp({ ...dirs, port: 0, log: quiet });
+  try {
+    const { port } = await withoutKit.start();
+    const res = await fetch(`http://127.0.0.1:${port}/kit/`);
+    assert.equal(res.status, 404);
+  } finally {
+    await withoutKit.stop();
+  }
+  const missingBuild = createApp({ ...dirs, kitDir: join(dirs.root, 'manca'), port: 0, log: quiet });
+  try {
+    const { port } = await missingBuild.start();
+    const res = await fetch(`http://127.0.0.1:${port}/kit/`);
+    assert.equal(res.status, 503);
+    assert.match(await res.text(), /npm run kit:build/);
+  } finally {
+    await missingBuild.stop();
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});

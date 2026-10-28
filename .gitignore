@@ -3,3 +3,4 @@ data/
 logs/
 config/widata.json
 config/admin.json
+kit/dist/
