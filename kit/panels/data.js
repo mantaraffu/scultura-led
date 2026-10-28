@@ -32,7 +32,9 @@ function Used({ snapshot }) {
     if (read.line != null) used.get(read.metric).add(read.line);
   }
   const rows = [...used.entries()];
-  const chain = snapshot?.chain ?? [];
+  const latest = new Map();
+  for (const item of snapshot?.chain ?? []) latest.set(`${item.name}|${item.line}`, item);
+  const chain = [...latest.values()];
   return html`<div class="used">
     <h3>Grandezze usate dalla scena</h3>
     ${rows.length === 0 ? html`<p class="muted small">La scena non ha ancora letto dati.</p>` : html`<ul class="used-list">

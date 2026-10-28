@@ -22,7 +22,7 @@ export const TEMPLATE_SOURCE = `export default {
     p.textSize(28);
     p.textAlign(p.CENTER, p.TOP);
     p.text('Temperatura', ctx.width / 2, 28);
-    osservA('altezza', altezza);
+    osserva('altezza', altezza);
   },
 };
 `;

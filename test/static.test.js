@@ -10,6 +10,7 @@ function setup() {
   mkdirSync(join(root, 'pub'));
   writeFileSync(join(root, 'pub', 'index.html'), '<p>ok</p>');
   writeFileSync(join(root, 'pub', 'a.js'), 'export {}');
+  writeFileSync(join(root, 'pub', 'b.mjs'), 'export {}');
   writeFileSync(join(root, 'pub', 'dati.bin'), 'x');
   writeFileSync(join(root, 'pub', '.nascosto.js'), 'x');
   writeFileSync(join(root, 'segreto.json'), '{"password":"x"}');
@@ -23,6 +24,8 @@ test('serve i file con il tipo giusto e index.html per la cartella', async () =>
     const js = await serveStatic(mounts, '/pub/a.js');
     assert.equal(js.type, 'text/javascript; charset=utf-8');
     assert.equal(js.body.toString(), 'export {}');
+    const mjs = await serveStatic(mounts, '/pub/b.mjs');
+    assert.equal(mjs.type, 'text/javascript; charset=utf-8');
     assert.equal((await serveStatic(mounts, '/pub/')).type, 'text/html; charset=utf-8');
   } finally {
     rmSync(root, { recursive: true, force: true });

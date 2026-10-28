@@ -144,6 +144,7 @@ export function App({
     let off = false;
     const timer = setTimeout(async () => {
       try {
+        probeRef.current?.reset();
         const mod = await compile(source);
         if (off) return;
         const next = mod.default ?? mod;

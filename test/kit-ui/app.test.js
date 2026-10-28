@@ -75,6 +75,7 @@ test('app: nuova scena dal modello', async () => {
   click(button(root, 'Nuova scena'));
   await settle();
   assert.match(root.querySelector('textarea').value, /La mia scena/);
+  assert.match(root.querySelector('textarea').value, /osserva\('altezza'/);
   assert.match(text(root), /Nuova scena dal modello/);
 });
 

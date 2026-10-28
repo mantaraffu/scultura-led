@@ -140,6 +140,15 @@ test('/kit/ risponde solo quando createApp riceve kitDir', async () => {
     assert.equal(res.status, 404);
   } finally {
     await withoutKit.stop();
+  }
+  const missingBuild = createApp({ ...dirs, kitDir: join(dirs.root, 'manca'), port: 0, log: quiet });
+  try {
+    const { port } = await missingBuild.start();
+    const res = await fetch(`http://127.0.0.1:${port}/kit/`);
+    assert.equal(res.status, 503);
+    assert.match(await res.text(), /npm run kit:build/);
+  } finally {
+    await missingBuild.stop();
     rmSync(dirs.root, { recursive: true, force: true });
   }
 });

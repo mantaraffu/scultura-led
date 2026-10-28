@@ -117,3 +117,21 @@ test('editor: textarea di riserva, set, insert e notifica', async () => {
   ed.destroy();
   assert.equal(container.innerHTML, '');
 });
+
+test('dati: le variabili osservate mostrano solo l\'ultimo valore', () => {
+  const sim = fakeSim();
+  const snapshot = {
+    reads: [],
+    observations: [],
+    chain: [
+      { name: 'letto', line: 7, observed: 1, text: 'primo' },
+      { name: 'letto', line: 7, observed: 2, text: 'secondo' },
+      { name: 'altro', line: 8, observed: 3, text: 'terzo' },
+    ],
+  };
+  const root = mount(html`<${DataPanel} metrics=${METRICS} data=${sim.data} snapshot=${snapshot} />`);
+  const rows = [...root.querySelectorAll('.chain li')];
+  assert.equal(rows.length, 2);
+  assert.match(text(root), /secondo/);
+  assert.ok(!text(root).includes('primo'));
+});
