@@ -17,7 +17,8 @@
     "soak": "node server/tools/soak.js",
     "test": "node --test",
     "widata:check": "node server/tools/widata-check.js",
-    "kit:build": "node server/tools/kit-build.js"
+    "kit:build": "node server/tools/kit-build.js",
+    "kit:publish": "node server/tools/kit-publish.js"
   },
   "dependencies": {
     "acorn": "8.19.0",
