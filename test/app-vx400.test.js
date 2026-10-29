@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 import { createApp } from '../server/app.js';
 import { createFakeVx400 } from '../server/vx400/fake.js';
+import { connectVx400 } from '../server/vx400/client.js';
 
 const quiet = { info() {}, warn() {}, error() {} };
 const repo = fileURLToPath(new URL('..', import.meta.url));
@@ -22,7 +23,7 @@ async function until(fn, ms = 3000) {
   }
 }
 
-async function withApp(vx400Config, fn, raw = null) {
+async function withApp(vx400Config, fn, raw = null, vx400Extra = {}) {
   const root = mkdtempSync(join(tmpdir(), 'app-vx-'));
   const configDir = join(root, 'config');
   mkdirSync(configDir);
@@ -32,7 +33,7 @@ async function withApp(vx400Config, fn, raw = null) {
   else if (vx400Config) writeFileSync(join(configDir, 'vx400.json'), JSON.stringify(vx400Config));
   const app = createApp({
     configDir, dataDir: join(root, 'data'), rootDir: repo, port: 0, log: quiet,
-    vx400Options: { retryMs: 30, maxRetryMs: 100, pingMs: 200, timeoutMs: 200 },
+    vx400Options: { retryMs: 30, maxRetryMs: 100, pingMs: 200, timeoutMs: 200, ...vx400Extra },
   });
   try {
     const { port } = await app.start();
@@ -208,4 +209,49 @@ test('vx400.json non valido: il server parte con VX400 spento e lo segnala', asy
     assert.equal(v.enabled, false);
     assert.equal(typeof v.error, 'string');
   }, '{ non json');
+});
+
+test('MCTRL660 via USB: solo luminosità, il blackout è luminosità 0, niente pattern del controller', async () => {
+  const fake = createFakeVx400();
+  const vxPort = await fake.listen();
+  const opened = [];
+  // La porta seriale finta passa per il finto controller TCP.
+  const connect = (opts) => {
+    opened.push(opts);
+    return connectVx400({ host: '127.0.0.1', port: vxPort, timeoutMs: opts.timeoutMs });
+  };
+  try {
+    await withApp({ enabled: true, model: 'mctrl660', serial: '/dev/cu.usbserial-TEST' }, async ({ get, command }) => {
+      await until(async () => (await get('/api/status')).vx400.connected);
+      const v = (await get('/api/status')).vx400;
+      assert.equal(v.controller, 'MCTRL660');
+      assert.equal(v.path, '/dev/cu.usbserial-TEST');
+      assert.equal(v.baudRate, 1048576);
+      assert.equal(opened[0].path, '/dev/cu.usbserial-TEST');
+      assert.deepEqual([fake.state.brightness, fake.state.mode], [255, null]);
+
+      await command({ command: 'brightness', value: 0.5 });
+      assert.equal(fake.state.brightness, 128);
+      await command({ command: 'blackout', value: true });
+      assert.deepEqual([fake.state.brightness, fake.state.mode], [0, null]);
+      await command({ command: 'blackout', value: false });
+      assert.equal(fake.state.brightness, 128);
+    }, null, { connect });
+  } finally {
+    await fake.close();
+  }
+});
+
+test('vx400.json con model o serial non validi: controller spento con errore', async () => {
+  for (const cfg of [
+    { enabled: true, model: 'vx1000', host: '127.0.0.1' },
+    { enabled: true, model: 'mctrl660', serial: '' },
+    { enabled: true, model: 'mctrl660', serial: '/dev/x', baudRate: 'veloce' },
+  ]) {
+    await withApp(cfg, async ({ get }) => {
+      const v = (await get('/api/status')).vx400;
+      assert.equal(v.enabled, false, JSON.stringify(cfg));
+      assert.equal(typeof v.error, 'string');
+    });
+  }
 });

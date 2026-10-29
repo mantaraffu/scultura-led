@@ -1,7 +1,8 @@
 import { createConnection } from 'node:net';
 import { encode, createParser } from './protocol.js';
 
-// Una connessione al VX400: una richiesta alla volta, risposta attesa entro timeoutMs.
+// Una connessione al controller (socket TCP o porta seriale): una richiesta alla volta,
+// risposta attesa entro timeoutMs.
 function wrap(socket, timeoutMs) {
   const push = createParser();
   const closeListeners = [];
@@ -82,6 +83,43 @@ export function connectVx400({ host, port = 5200, timeoutMs = 2000, connectTimeo
       clearTimeout(timer);
       socket.removeListener('error', fail);
       resolve(wrap(socket, timeoutMs));
+    });
+  });
+}
+
+// Per serialport destroy() chiude lo stream ma non la porta: si chiude con close(), che emette 'close'.
+function closingPort(port) {
+  return {
+    on: (event, fn) => port.on(event, fn),
+    write: (b) => port.write(b),
+    destroy() {
+      if (!port.isOpen) return port.destroy();
+      port.close((err) => {
+        if (err) port.destroy();
+      });
+    },
+  };
+}
+
+// MCTRL660 e simili: porta USB "TO PC" (adattatore FTDI) alla velocità di NovaLCT, 1 Mbit/s.
+export async function connectSerial({ path, baudRate = 1048576, timeoutMs = 2000, connectTimeoutMs = 5000, SerialPort = null }) {
+  // Caricato solo quando serve: chi usa il TCP non carica il modulo nativo.
+  const Port = SerialPort ?? (await import('serialport')).SerialPort;
+  return new Promise((resolve, reject) => {
+    const port = new Port({ path, baudRate, autoOpen: false });
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      reject(new Error(`VX400 ${path}: apertura scaduta`));
+    }, connectTimeoutMs);
+    port.open((err) => {
+      clearTimeout(timer);
+      if (late) {
+        if (!err) closingPort(port).destroy();
+        return;
+      }
+      if (err) return reject(new Error(`VX400 ${path}: ${err.message}`));
+      resolve(wrap(closingPort(port), timeoutMs));
     });
   });
 }

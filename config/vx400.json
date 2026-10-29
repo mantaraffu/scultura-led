@@ -1,5 +1,6 @@
 {
-  "enabled": false,
-  "host": "192.168.0.10",
-  "port": 5200
+  "enabled": true,
+  "model": "mctrl660",
+  "serial": "/dev/cu.usbserial-AU04JPNT",
+  "baudRate": 1048576
 }

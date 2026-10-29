@@ -10,7 +10,9 @@ Checklist per preparare il Mac mini della scultura. I passi 1–4 si fanno a man
 
 ## 2. Display
 
-- Collega il VX400 all'uscita HDMI del Mac mini.
+- Collega l'uscita HDMI del Mac all'ingresso **HDMI IN** del controller LED NovaStar **MCTRL660** (il Mac lo vede come monitor «NOVA HD CARD»).
+- Collega la presa USB **TO PC** dell'MCTRL660 al Mac (cavo USB A–B): da lì il server comanda la luminosità. Il cavo in **UART IN/OUT** non serve (collega più controller tra loro).
+- La posizione di ciascun pannello nell'immagine (quale colonna prende) si imposta una volta con NovaLCT (Windows), in «Configurazione schermo» dell'MCTRL660. Senza, tutti i pannelli mostrano lo stesso angolo in alto a sinistra.
 - Impostazioni → Monitor: risoluzione **1920×1080**, 60 Hz, senza ridimensionamento ("più spazio"/"testo più grande" no). Se macOS non la propone, tieni premuto Opzione mentre clicchi su "Ridimensionato".
 
 ## 3. Notifiche e avvisi
@@ -29,7 +31,7 @@ Checklist per preparare il Mac mini della scultura. I passi 1–4 si fanno a man
 Nella cartella `config/`:
 
 - `widata.json`: credenziali WiData (non sono nel repository; formato in `widata.example.json`).
-- `vx400.json`: `enabled: true` e l'indirizzo IP fisso del VX400 concordato con l'IT.
+- `vx400.json`: per l'MCTRL660 (installazione attuale) `enabled: true`, `model: "mctrl660"`, `serial` con la porta USB (`ls /dev/cu.usbserial-*`), `baudRate: 1048576`. Per un VX400 via rete: `enabled: true`, `host` con l'IP fisso e `port` (5200).
 - `supervisor.json`: `enabled: true` (già così nel repository).
 - `schedule.json` e `playlist.json`: orari e scene.
   Sono solo i valori di partenza: playlist e orari modificati dal pannello stanno in `data/` (`data/playlist.json`, `data/schedule.json`), valgono al posto di questi e sopravvivono agli aggiornamenti.
@@ -37,7 +39,7 @@ Nella cartella `config/`:
 - `panel.json` (facoltativo): `{ "secureCookies": true }` solo quando il pannello sarà raggiungibile in HTTPS da fuori.
 - Pannello raggiungibile da fuori: il tunnel deve aggiungere `X-Forwarded-For` o `CF-Connecting-IP` (es. Cloudflare Tunnel), altrimenti le richieste da internet sembrano arrivare da questo computer. Prova obbligatoria: attraverso il tunnel `/api/status` deve rispondere 401. Tunnel che non aggiungono queste intestazioni (es. `ssh -R`) non vanno usati.
 
-Prova a mano, come utente `scultura`: `npm run vx400:check` (controller raggiungibile), poi `npm start` e Ctrl+C.
+Prova a mano, come utente `scultura`: `npm run vx400:check -- /dev/cu.usbserial-XXXX` (deve rispondere «Modello: 0111 (MCTRL660)»), poi `npm start` e Ctrl+C.
 
 ## 6. Preparazione di macOS
 
