@@ -40,3 +40,10 @@ test('vx400:check: un errore sull\'ingresso non nasconde il modello', async () =
     await fake.close();
   }
 });
+
+test('vx400:check su un MCTRL660 legge solo il modello', async () => {
+  const conn = { requests: [], async request(body) { this.requests.push(body); return Buffer.from([0x01, 0x11]); }, close() {} };
+  const result = await checkVx400({ path: '/dev/cu.test', connect: async (opts) => (assert.equal(opts.path, '/dev/cu.test'), conn) });
+  assert.equal(result.modelName, 'MCTRL660');
+  assert.equal(conn.requests.length, 1);
+});

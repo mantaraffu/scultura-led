@@ -7,7 +7,7 @@ import { createRunner } from './sources/runner.js';
 import { createHub } from './hub.js';
 import { resolveLayout } from '../shared/layout.js';
 import { serveStatic } from './static.js';
-import { createVx400 } from './vx400/driver.js';
+import { createVx400, MODELS as VX_MODELS } from './vx400/driver.js';
 import { createDisplay } from './display.js';
 import { resolveSchedule, dayView, pruneDates, localParts } from './scheduler/schedule.js';
 import { createManualState } from './manual.js';
@@ -103,15 +103,21 @@ export function createApp({
   const { value: layout, error: layoutError } = optional('layout.json', resolveLayout);
   let schedule = saved('schedule.json', scheduleFile, resolveSchedule);
 
-  // VX400: senza file o con enabled false il renderer fa da sé luminosità e blackout.
+  // Controller dei LED: senza file o con enabled false il renderer fa da sé luminosità e blackout.
+  // VX400 via rete (host, port) o MCTRL660 via USB (model "mctrl660", serial, baudRate).
   const vx400Path = join(configDir, vx400File);
   let vx400Config = { enabled: false };
   let vx400Error = null;
   try {
     if (existsSync(vx400Path)) vx400Config = readJson(vx400Path);
-    if (vx400Config.enabled === true && (typeof vx400Config.host !== 'string' || vx400Config.host.trim() === '')) {
+    const { model = 'vx400', serial, baudRate } = vx400Config;
+    if (!Object.hasOwn(VX_MODELS, model)) throw new Error(`model: ${Object.keys(VX_MODELS).join(' o ')}`);
+    if (serial !== undefined && (typeof serial !== 'string' || serial.trim() === '')) throw new Error('serial: percorso della porta');
+    if (vx400Config.enabled === true && serial === undefined
+      && (typeof vx400Config.host !== 'string' || vx400Config.host.trim() === '')) {
       throw new Error('host mancante');
     }
+    if (baudRate !== undefined && (!Number.isInteger(baudRate) || baudRate < 1)) throw new Error('baudRate: intero positivo');
     if (vx400Config.enabled !== undefined && typeof vx400Config.enabled !== 'boolean') {
       throw new Error('enabled: true o false');
     }
@@ -307,8 +313,10 @@ export function createApp({
 
   if (vx400Config.enabled === true) {
     vx400 = createVx400({
-      host: vx400Config.host,
-      port: vx400Config.port ?? 5200,
+      model: vx400Config.model ?? 'vx400',
+      ...(vx400Config.serial !== undefined
+        ? { path: vx400Config.serial, baudRate: vx400Config.baudRate ?? 1048576 }
+        : { host: vx400Config.host, port: vx400Config.port ?? 5200 }),
       log,
       now,
       onChange: () => display.vx400Changed(),
@@ -350,7 +358,7 @@ export function createApp({
       supervisor: supervisor ? supervisor.status() : { enabled: false, error: supervisorConfig.error },
       sources: statuses(),
       events: typeof log.events === 'function' ? log.events() : [],
-      patterns: { app: Object.keys(patterns), vx400: vx400 !== null },
+      patterns: { app: Object.keys(patterns), vx400: vx400 !== null && VX_MODELS[vx400Config.model ?? 'vx400'].extras },
     };
   }
 
@@ -419,6 +427,9 @@ export function createApp({
       }
       if (source === 'vx400') {
         if (!vx400) throw new HttpError(400, 'VX400 non configurato');
+        if (!VX_MODELS[vx400Config.model ?? 'vx400'].extras) {
+          throw new HttpError(400, `${VX_MODELS[vx400Config.model].name}: pattern di prova non disponibili`);
+        }
         const dark = display.desired().blackout;
         if (dark && pattern !== null) {
           throw new HttpError(400, 'opera spenta: riaccendila prima di provare i pattern del VX400');

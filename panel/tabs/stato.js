@@ -53,15 +53,16 @@ export function StatoTab({ state, api, notify, onLogout }) {
         ['Errori di disegno', r?.frameErrors?.count ? `${r.frameErrors.count}: ${r.frameErrors.message}` : 'nessuno'],
       ]} />
     </${Card}>
-    <${Card} title="VX400">
+    <${Card} title=${v.controller ?? 'VX400'}>
       ${v.enabled
         ? html`<${Rows} rows=${[
             ['Collegato', yes(v.connected)],
+            ['Collegamento', v.path ?? `${v.host}:${v.port}`],
             ['Modello', v.model ?? '—'],
             ['Ultima risposta', ago(v.lastAck, now)],
             ['Ultimo errore', v.lastError ?? 'nessuno'],
             ['Tentativi falliti', String(v.failures ?? 0)],
-            ['Ingresso HDMI', v.inputStatus ?? 'non letto'],
+            ...(v.controller === 'MCTRL660' ? [] : [['Ingresso HDMI', v.inputStatus ?? 'non letto']]),
           ]} />`
         : html`<p class="muted">non configurato${v.error ? `: ${v.error}` : ''}</p>`}
     </${Card}>

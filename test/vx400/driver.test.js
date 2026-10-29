@@ -260,3 +260,51 @@ test('un timeout dà un solo fallimento e un solo avviso', async () => {
     await done();
   }
 });
+
+test('MCTRL660: riapplica solo la luminosità, blackout con luminosità 0, il resto non c\'è', async () => {
+  const { fake, vx, done } = await setup({ model: 'mctrl660' });
+  try {
+    vx.start();
+    await until(() => vx.status().connected);
+    assert.deepEqual(fake.state, { brightness: 255, mode: null, testPattern: null, preset: null });
+    assert.equal(vx.status().controller, 'MCTRL660');
+
+    assert.equal(await vx.setBrightness(0.5), true);
+    assert.equal(await vx.setMode('blackout'), true);
+    assert.equal(fake.state.brightness, 0);
+    // Spenta: la luminosità cambia nello stato voluto ma il controller resta a 0.
+    assert.equal(await vx.setBrightness(0.8), true);
+    assert.equal(fake.state.brightness, 0);
+    assert.equal(await vx.setMode('normal'), true);
+    assert.equal(fake.state.brightness, 204);
+    assert.equal(fake.state.mode, null);
+
+    await assert.rejects(vx.setMode('freeze'), /MCTRL660: freeze/);
+    await assert.rejects(vx.testPattern(3), /non disponibile/);
+    await assert.rejects(vx.loadPreset(1), /non disponibile/);
+    await assert.rejects(vx.readInputStatus(), /non disponibile/);
+    assert.equal(vx.status().desired.mode, 'normal');
+  } finally {
+    await done();
+  }
+});
+
+test('MCTRL660 spento alla riconnessione: riparte a luminosità 0', async () => {
+  const { fake, vx, done } = await setup({ model: 'mctrl660' });
+  try {
+    vx.start();
+    await until(() => vx.status().connected);
+    await vx.setMode('blackout');
+    fake.dropConnections();
+    fake.state.brightness = 255;
+    await until(() => !vx.status().connected);
+    await until(() => vx.status().connected);
+    assert.equal(fake.state.brightness, 0);
+  } finally {
+    await done();
+  }
+});
+
+test('modello sconosciuto: errore subito', () => {
+  assert.throws(() => createVx400({ model: 'vx1000', host: 'x', log: quiet }), RangeError);
+});
